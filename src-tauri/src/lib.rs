@@ -1,17 +1,49 @@
 use serde::{Deserialize, Serialize};
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 mod backend_windows;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 use backend_windows::BackendManager;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager, RunEvent,
 };
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallPrefs {
+    #[serde(default)]
+    pub auto_setup_local: bool,
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn get_install_prefs(app: tauri::AppHandle) -> InstallPrefs {
+    use tauri::Manager;
+    if let Ok(dir) = app.path().app_config_dir() {
+        let path = dir.join("install-prefs.json");
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(prefs) = serde_json::from_str::<InstallPrefs>(&raw) {
+                return prefs;
+            }
+        }
+    }
+    InstallPrefs {
+        auto_setup_local: false,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn get_install_prefs() -> InstallPrefs {
+    InstallPrefs {
+        auto_setup_local: false,
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,13 +72,13 @@ pub struct BackendLogEvent {
     pub stream: String,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 #[tauri::command]
 fn get_backend_status(manager: tauri::State<'_, BackendManager>) -> BackendStatus {
     manager.status()
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(all(target_os = "windows", feature = "local-backend")))]
 #[tauri::command]
 fn get_backend_status() -> BackendStatus {
     BackendStatus {
@@ -61,7 +93,7 @@ fn get_backend_status() -> BackendStatus {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 #[tauri::command]
 fn setup_and_start_backend(
     app: tauri::AppHandle,
@@ -72,7 +104,7 @@ fn setup_and_start_backend(
     manager.start(&app, data_dir, use_cn_mirror)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(all(target_os = "windows", feature = "local-backend")))]
 #[tauri::command]
 fn setup_and_start_backend(
     _data_dir: String,
@@ -81,7 +113,7 @@ fn setup_and_start_backend(
     Err("仅 Windows 桌面端支持本地托管后端".to_string())
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 #[tauri::command]
 fn stop_backend(
     app: tauri::AppHandle,
@@ -90,13 +122,13 @@ fn stop_backend(
     manager.stop(Some(&app))
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(all(target_os = "windows", feature = "local-backend")))]
 #[tauri::command]
 fn stop_backend() -> BackendStatus {
     get_backend_status()
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 #[tauri::command]
 fn restart_backend(
     app: tauri::AppHandle,
@@ -106,25 +138,25 @@ fn restart_backend(
     manager.start(&app, cur.data_dir, cur.use_cn_mirror)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(all(target_os = "windows", feature = "local-backend")))]
 #[tauri::command]
 fn restart_backend() -> Result<BackendStatus, String> {
     Err("仅 Windows 桌面端支持本地托管后端".to_string())
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 #[tauri::command]
 fn open_data_dir(manager: tauri::State<'_, BackendManager>) -> Result<(), String> {
     manager.open_data_dir()
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(all(target_os = "windows", feature = "local-backend")))]
 #[tauri::command]
 fn open_data_dir() -> Result<(), String> {
     Err("仅 Windows 桌面端支持打开本地数据目录".to_string())
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 #[tauri::command]
 async fn pick_directory(app: tauri::AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
@@ -140,13 +172,13 @@ async fn pick_directory(app: tauri::AppHandle) -> Result<Option<String>, String>
     .map_err(|e| format!("打开目录选择器失败：{}", e))
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(all(target_os = "windows", feature = "local-backend")))]
 #[tauri::command]
 async fn pick_directory() -> Result<Option<String>, String> {
     Ok(None)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 fn setup_windows_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "显示 QJchat", true, None::<&str>)?;
     let restart_item = MenuItem::with_id(app, "restart", "重启本地后端", true, None::<&str>)?;
@@ -235,6 +267,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![
+            get_install_prefs,
             get_backend_status,
             setup_and_start_backend,
             stop_backend,
@@ -249,7 +282,7 @@ pub fn run() {
         Some(vec!["--autostart"]),
     ));
 
-    #[cfg(target_os = "windows")]
+    #[cfg(all(target_os = "windows", feature = "local-backend"))]
     {
         let app = builder
             .setup(|app| {
@@ -275,8 +308,12 @@ pub fn run() {
             })
             .on_window_event(|window, event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
+                    let manager = window.state::<BackendManager>();
+                    let state = manager.status().state;
+                    if state == "running" || state == "starting" {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                 }
             })
             .build(tauri::generate_context!())
@@ -290,7 +327,7 @@ pub fn run() {
         });
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(all(target_os = "windows", feature = "local-backend")))]
     {
         builder
             .run(tauri::generate_context!())

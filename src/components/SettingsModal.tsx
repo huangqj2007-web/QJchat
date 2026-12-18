@@ -50,8 +50,10 @@ import {
   isTauriDesktop,
   listenBackendStatus,
   openDataDir,
-  restartBackend,
+  pickDirectory,
   setAutostartEnabled,
+  setupAndStartBackend,
+  stopBackend,
   type LocalBackendStatus,
 } from '../utils/tauri';
 import {
@@ -181,23 +183,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Desktop local Open WebUI engine status (hidden on web & mobile)
   const inTauriDesktop = isTauriDesktop();
   const [localBackend, setLocalBackend] = useState<LocalBackendStatus | null>(null);
-  const [restartingLocal, setRestartingLocal] = useState(false);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localActionError, setLocalActionError] = useState<string | null>(null);
+  const [draftLocalDir, setDraftLocalDir] = useState('');
+  const [draftLocalCnMirror, setDraftLocalCnMirror] = useState(true);
   const [autostartOn, setAutostartOn] = useState(false);
   const [togglingAutostart, setTogglingAutostart] = useState(false);
+  const baseUrlRef = React.useRef(baseUrl);
+  baseUrlRef.current = baseUrl;
+  const onUpdateConnectionRef = React.useRef(onUpdateConnection);
+  onUpdateConnectionRef.current = onUpdateConnection;
 
   useEffect(() => {
     if (!open || !inTauriDesktop) return;
     let active = true;
     let unlisten: (() => void) | null = null;
+    setLocalActionError(null);
     (async () => {
       try {
         const [s, auto] = await Promise.all([getBackendStatus(), isAutostartEnabled()]);
         if (active) {
           setLocalBackend(s);
+          setDraftLocalDir(s.dataDir || '');
+          setDraftLocalCnMirror(s.useCnMirror);
           setAutostartOn(auto);
         }
         unlisten = await listenBackendStatus((next) => {
-          if (active) setLocalBackend(next);
+          if (active) {
+            setLocalBackend(next);
+            if (next.state === 'running' && next.url && !baseUrlRef.current) {
+              onUpdateConnectionRef.current(next.url);
+            }
+          }
         });
       } catch {
         // ignore
@@ -1034,9 +1051,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {tab === 'connection' && (
               <div className="space-y-5">
-                {/* Desktop-only local Open WebUI engine status card */}
+                {/* Desktop-only local Open WebUI engine status & manual setup card */}
                 {inTauriDesktop && localBackend?.supported && (
-                  <section className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#E6E0D6] space-y-2.5">
+                  <section className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#E6E0D6] space-y-3">
                     <div className="flex items-start justify-between gap-3 flex-wrap">
                       <div className="flex items-start gap-2.5 min-w-0">
                         <HardDrive className="w-4 h-4 text-[#2D2A26] shrink-0 mt-0.5" />
@@ -1063,16 +1080,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             {localBackend.url ? `地址：${localBackend.url}` : '地址：未运行'}
                             {localBackend.port ? `（端口 ${localBackend.port}）` : ''}
                           </p>
-                          <p
-                            className="text-[11px] text-[#6E6961] font-mono truncate"
-                            title={localBackend.dataDir}
-                          >
-                            目录：{localBackend.dataDir || '默认'}
-                          </p>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                         <button
                           type="button"
                           onClick={() => void openDataDir()}
@@ -1081,65 +1092,167 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <FolderOpen className="w-3.5 h-3.5" />
                           <span>打开目录</span>
                         </button>
+                        {(localBackend.state === 'running' || localBackend.state === 'starting') && (
+                          <button
+                            type="button"
+                            disabled={localBusy}
+                            onClick={async () => {
+                              setLocalBusy(true);
+                              setLocalActionError(null);
+                              try {
+                                const next = await stopBackend();
+                                setLocalBackend(next);
+                              } catch (err) {
+                                setLocalActionError(err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setLocalBusy(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#E6E0D6] hover:bg-[#EFECE6] disabled:opacity-50 text-[11px] font-medium text-[#C44536] cursor-pointer"
+                          >
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>停止服务</span>
+                          </button>
+                        )}
                         <button
                           type="button"
-                          disabled={restartingLocal || localBackend.state === 'starting'}
+                          disabled={localBusy || localBackend.state === 'starting'}
                           onClick={async () => {
-                            setRestartingLocal(true);
+                            setLocalBusy(true);
+                            setLocalActionError(null);
                             try {
-                              const next = await restartBackend();
+                              const targetDir = draftLocalDir.trim() || localBackend.dataDir;
+                              const next = await setupAndStartBackend(targetDir, draftLocalCnMirror);
                               setLocalBackend(next);
-                              if (next.url && next.url !== baseUrl) {
-                                onUpdateConnection(next.url);
+                              try {
+                                localStorage.setItem('qjchat_desktop_onboarded_v1', '1');
+                                localStorage.setItem('qjchat_desktop_mode_v1', 'local');
+                              } catch {
+                                // ignore
                               }
+                            } catch (err) {
+                              setLocalActionError(err instanceof Error ? err.message : String(err));
                             } finally {
-                              setRestartingLocal(false);
+                              setLocalBusy(false);
                             }
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#2D2A26] hover:bg-[#1E1C19] disabled:opacity-50 text-[11px] font-medium text-[#FAF8F5] cursor-pointer"
                         >
-                          <RefreshCw
-                            className={`w-3.5 h-3.5 ${
-                              restartingLocal || localBackend.state === 'starting'
-                                ? 'animate-spin'
-                                : ''
-                            }`}
-                          />
-                          <span>{localBackend.state === 'stopped' ? '一键启动' : '一键重启'}</span>
+                          {localBackend.state === 'stopped' || localBackend.state === 'error' ? (
+                            <>
+                              <Play className="w-3 h-3 fill-current" />
+                              <span>启动本地服务</span>
+                            </>
+                          ) : (
+                            <>
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 ${
+                                  localBusy || localBackend.state === 'starting' ? 'animate-spin' : ''
+                                }`}
+                              />
+                              <span>重启</span>
+                            </>
+                          )}
                         </button>
                       </div>
                     </div>
-                    {localBackend.error && (
-                      <p className="text-[11px] text-[#C44536] leading-snug">{localBackend.error}</p>
-                    )}
-                    <div className="pt-2 border-t border-[#E6E0D6]/80 flex items-center justify-between gap-3">
-                      <span className="text-[11px] text-[#6E6961]">
-                        开机自动启动本地服务（静默驻留系统托盘，不弹窗打扰）
-                      </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={autostartOn}
-                        disabled={togglingAutostart}
-                        onClick={async () => {
-                          setTogglingAutostart(true);
-                          try {
-                            const next = await setAutostartEnabled(!autostartOn);
-                            setAutostartOn(next);
-                          } finally {
-                            setTogglingAutostart(false);
-                          }
-                        }}
-                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-                          autostartOn ? 'bg-[#2D2A26]' : 'bg-[#D8D2C7]'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#FAF8F5] transition-transform ${
-                            autostartOn ? 'translate-x-4.5' : 'translate-x-0.5'
-                          }`}
+
+                    {/* Data directory picker (preserves existing data/ folder) */}
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] text-[#6E6961]">
+                        本地数据目录（可直接指定已有 Open WebUI 目录，保留原有 <code className="font-mono">data/</code> 数据）
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={draftLocalDir}
+                          disabled={localBusy || localBackend.state === 'starting'}
+                          onChange={(e) => setDraftLocalDir(e.target.value)}
+                          placeholder="例如：E:\QJchatData"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] font-mono bg-[#FFFFFF] border border-[#E6E0D6] rounded-xl text-[#24221F] focus:outline-none focus:border-[#2D2A26] disabled:opacity-60"
                         />
-                      </button>
+                        <button
+                          type="button"
+                          disabled={localBusy || localBackend.state === 'starting'}
+                          onClick={async () => {
+                            try {
+                              const chosen = await pickDirectory();
+                              if (chosen) setDraftLocalDir(chosen);
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#E6E0D6] hover:bg-[#EFECE6] disabled:opacity-50 text-[11px] font-medium text-[#24221F] shrink-0 cursor-pointer"
+                        >
+                          选择/更改目录
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Prompt to connect when local backend is running on a different URL */}
+                    {localBackend.state === 'running' && localBackend.url && localBackend.url !== baseUrl && (
+                      <div className="px-3 py-2 rounded-xl bg-[#2E7D5B]/8 border border-[#2E7D5B]/25 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-[#1F543D] truncate">
+                          本地服务已就绪（{localBackend.url}），当前仍连接远程节点。
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateConnection(localBackend.url as string)}
+                          className="px-2.5 py-1 rounded-lg bg-[#2E7D5B] hover:bg-[#246348] text-white font-medium shrink-0 cursor-pointer"
+                        >
+                          切换到本地
+                        </button>
+                      </div>
+                    )}
+
+                    {(localActionError || localBackend.error) && (
+                      <p className="text-[11px] text-[#C44536] leading-snug">
+                        {localActionError || localBackend.error}
+                      </p>
+                    )}
+
+                    <div className="pt-2 border-t border-[#E6E0D6]/80 space-y-2">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer">
+                        <span className="text-[11px] text-[#6E6961]">
+                          国内镜像加速（清华 PyPI 源 / HF 镜像，启动/重启后生效）
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={draftLocalCnMirror}
+                          disabled={localBusy || localBackend.state === 'starting'}
+                          onChange={(e) => setDraftLocalCnMirror(e.target.checked)}
+                          className="accent-[#2D2A26] cursor-pointer"
+                        />
+                      </label>
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-[11px] text-[#6E6961]">
+                          开机自动启动本地服务（静默驻留系统托盘，不弹窗打扰）
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={autostartOn}
+                          disabled={togglingAutostart}
+                          onClick={async () => {
+                            setTogglingAutostart(true);
+                            try {
+                              const next = await setAutostartEnabled(!autostartOn);
+                              setAutostartOn(next);
+                            } finally {
+                              setTogglingAutostart(false);
+                            }
+                          }}
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                            autostartOn ? 'bg-[#2D2A26]' : 'bg-[#D8D2C7]'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#FAF8F5] transition-transform ${
+                              autostartOn ? 'translate-x-4.5' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </button>
+                      </div>
                     </div>
                   </section>
                 )}

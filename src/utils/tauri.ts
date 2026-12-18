@@ -1,3 +1,7 @@
+export interface InstallPrefs {
+  autoSetupLocal: boolean;
+}
+
 export interface LocalBackendStatus {
   supported: boolean;
   state: 'stopped' | 'starting' | 'running' | 'error';
@@ -36,6 +40,16 @@ export function isTauriMobile(): boolean {
 
 export function isTauriDesktop(): boolean {
   return isTauriRuntime() && !isTauriMobile();
+}
+
+export async function getInstallPrefs(): Promise<InstallPrefs> {
+  if (!isTauriDesktop()) return { autoSetupLocal: false };
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<InstallPrefs>('get_install_prefs');
+  } catch {
+    return { autoSetupLocal: false };
+  }
 }
 
 export async function getBackendStatus(): Promise<LocalBackendStatus> {

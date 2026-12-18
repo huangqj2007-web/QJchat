@@ -9,7 +9,8 @@
         "displayLanguageSelector": false,
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
-        "startMenuFolder": "QJchat"
+        "startMenuFolder": "QJchat",
+        "installerHooks": "./nsis/hooks.nsh"
       }
     }
   }

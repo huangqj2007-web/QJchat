@@ -111,6 +111,7 @@ import {
 } from './utils/storage';
 import {
   getBackendStatus,
+  getInstallPrefs,
   isTauriDesktop,
   restartBackend,
 } from './utils/tauri';
@@ -196,14 +197,31 @@ export const App: React.FC = () => {
   const [baseUrl, setBaseUrl] = useState<string>(() => loadBaseUrl());
   const [session, setSession] = useState<AuthSession | null>(() => loadSession());
   const [checkingSession, setCheckingSession] = useState<boolean>(() => Boolean(loadSession()));
-  const [desktopOnboarded, setDesktopOnboarded] = useState<boolean>(() => {
-    if (!isTauriDesktop()) return true;
+  // Default to true (pure client mode) so first launch jumps straight to LoginView without flicker.
+  // Only opens DesktopOnboarding when user explicitly checked "自动配置本地 Open WebUI 服务器" in the installer.
+  const [desktopOnboarded, setDesktopOnboarded] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
     try {
-      return Boolean(localStorage.getItem('qjchat_desktop_onboarded_v1') || loadBaseUrl() || loadSession());
+      if (localStorage.getItem('qjchat_desktop_onboarded_v1') || loadBaseUrl() || loadSession()) {
+        return;
+      }
     } catch {
-      return true;
+      return;
     }
-  });
+    let active = true;
+    Promise.all([getBackendStatus(), getInstallPrefs()])
+      .then(([status, prefs]) => {
+        if (active && status.supported && prefs.autoSetupLocal) {
+          setDesktopOnboarded(false);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Multi-backend profiles
   const [profiles, setProfiles] = useState<BackendProfile[]>(() => {
