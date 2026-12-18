@@ -2,9 +2,13 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(all(target_os = "windows", feature = "local-backend"))]
 mod backend_windows;
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
+mod tunnel_windows;
 
 #[cfg(all(target_os = "windows", feature = "local-backend"))]
 use backend_windows::BackendManager;
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
+use tunnel_windows::TunnelManager;
 
 #[cfg(all(target_os = "windows", feature = "local-backend"))]
 use tauri::{
@@ -70,6 +74,22 @@ pub struct BackendStatus {
 pub struct BackendLogEvent {
     pub line: String,
     pub stream: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelStatus {
+    pub supported: bool,
+    pub enabled: bool,
+    pub state: String,
+    pub stage: String,
+    pub tunnel_url: Option<String>,
+    pub lan_url: Option<String>,
+    pub device_id: String,
+    pub read_secret: String,
+    pub worker_url: String,
+    pub synced_to_worker: bool,
+    pub error: Option<String>,
 }
 
 #[cfg(all(target_os = "windows", feature = "local-backend"))]
@@ -179,6 +199,84 @@ async fn pick_directory() -> Result<Option<String>, String> {
 }
 
 #[cfg(all(target_os = "windows", feature = "local-backend"))]
+#[tauri::command]
+fn get_tunnel_status(manager: tauri::State<'_, TunnelManager>) -> TunnelStatus {
+    manager.status()
+}
+
+#[cfg(not(all(target_os = "windows", feature = "local-backend")))]
+#[tauri::command]
+fn get_tunnel_status() -> TunnelStatus {
+    TunnelStatus {
+        supported: false,
+        enabled: false,
+        state: "stopped".to_string(),
+        stage: "不支持".to_string(),
+        tunnel_url: None,
+        lan_url: None,
+        device_id: String::new(),
+        read_secret: String::new(),
+        worker_url: String::new(),
+        synced_to_worker: false,
+        error: None,
+    }
+}
+
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
+#[tauri::command]
+fn start_tunnel(
+    app: tauri::AppHandle,
+    backend: tauri::State<'_, BackendManager>,
+    tunnel: tauri::State<'_, TunnelManager>,
+    port: Option<u16>,
+    worker_url: Option<String>,
+) -> Result<TunnelStatus, String> {
+    let cur = backend.status();
+    let target_port = port.or(cur.port).unwrap_or(8080);
+    tunnel.start(&app, target_port, cur.data_dir, worker_url)
+}
+
+#[cfg(not(all(target_os = "windows", feature = "local-backend")))]
+#[tauri::command]
+fn start_tunnel(
+    _port: Option<u16>,
+    _worker_url: Option<String>,
+) -> Result<TunnelStatus, String> {
+    Err("仅 Windows 桌面端支持 Cloudflare 远程隧道".to_string())
+}
+
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
+#[tauri::command]
+fn stop_tunnel(
+    app: tauri::AppHandle,
+    tunnel: tauri::State<'_, TunnelManager>,
+) -> TunnelStatus {
+    tunnel.stop(Some(&app), true)
+}
+
+#[cfg(not(all(target_os = "windows", feature = "local-backend")))]
+#[tauri::command]
+fn stop_tunnel() -> TunnelStatus {
+    get_tunnel_status()
+}
+
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
+#[tauri::command]
+fn set_tunnel_worker_url(
+    app: tauri::AppHandle,
+    tunnel: tauri::State<'_, TunnelManager>,
+    worker_url: String,
+) -> TunnelStatus {
+    tunnel.set_worker_url(&app, worker_url)
+}
+
+#[cfg(not(all(target_os = "windows", feature = "local-backend")))]
+#[tauri::command]
+fn set_tunnel_worker_url(_worker_url: String) -> TunnelStatus {
+    get_tunnel_status()
+}
+
+#[cfg(all(target_os = "windows", feature = "local-backend"))]
 fn setup_windows_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "显示 QJchat", true, None::<&str>)?;
     let restart_item = MenuItem::with_id(app, "restart", "重启本地后端", true, None::<&str>)?;
@@ -211,6 +309,8 @@ fn setup_windows_tray(app: &tauri::App) -> tauri::Result<()> {
                 let _ = manager.open_data_dir();
             }
             "quit" => {
+                let tunnel = app.state::<TunnelManager>();
+                tunnel.stop(None, false);
                 let manager = app.state::<BackendManager>();
                 manager.stop(None);
                 app.exit(0);
@@ -273,7 +373,11 @@ pub fn run() {
             stop_backend,
             restart_backend,
             open_data_dir,
-            pick_directory
+            pick_directory,
+            get_tunnel_status,
+            start_tunnel,
+            stop_tunnel,
+            set_tunnel_worker_url
         ]);
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -290,7 +394,9 @@ pub fn run() {
                 let has_cfg = backend_windows::has_saved_config(app.handle());
                 let cfg = backend_windows::load_saved_config(app.handle());
                 let manager = BackendManager::new(cfg.clone());
+                let tunnel = TunnelManager::new(app.handle());
                 app.manage(manager.clone());
+                app.manage(tunnel);
                 setup_windows_tray(app)?;
 
                 if is_autostart {
@@ -321,6 +427,8 @@ pub fn run() {
 
         app.run(|app_handle, event| {
             if let RunEvent::Exit = event {
+                let tunnel = app_handle.state::<TunnelManager>();
+                tunnel.stop(None, false);
                 let manager = app_handle.state::<BackendManager>();
                 manager.stop(None);
             }

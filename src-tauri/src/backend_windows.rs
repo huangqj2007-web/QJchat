@@ -419,6 +419,11 @@ impl BackendManager {
                         format!("本地 Open WebUI 已就绪：{}", url),
                     );
                     Self::emit_status(&app_c, &snapshot);
+                    if let Some(tunnel) = app_c.try_state::<crate::tunnel_windows::TunnelManager>() {
+                        if tunnel.is_enabled() {
+                            let _ = tunnel.start(&app_c, port, snapshot.data_dir.clone(), None);
+                        }
+                    }
                     return;
                 }
 

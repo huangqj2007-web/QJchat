@@ -18,6 +18,7 @@ import {
   pickDirectory,
   setAutostartEnabled,
   setupAndStartBackend,
+  startTunnel,
   type LocalBackendLogEvent,
   type LocalBackendStatus,
 } from '../utils/tauri';
@@ -34,6 +35,9 @@ export const DesktopOnboarding: React.FC<DesktopOnboardingProps> = ({
   const [dataDir, setDataDir] = useState('');
   const [useCnMirror, setUseCnMirror] = useState(true);
   const [autoStart, setAutoStart] = useState(true);
+  const [enableTunnel, setEnableTunnel] = useState(true);
+  const enableTunnelRef = useRef(true);
+  enableTunnelRef.current = enableTunnel;
   const [status, setStatus] = useState<LocalBackendStatus | null>(null);
   const [logs, setLogs] = useState<LocalBackendLogEvent[]>([]);
   const [logsOpen, setLogsOpen] = useState(false);
@@ -67,6 +71,9 @@ export const DesktopOnboarding: React.FC<DesktopOnboardingProps> = ({
           setLogsOpen(true);
         }
         if (next.state === 'running' && next.url) {
+          if (enableTunnelRef.current) {
+            void startTunnel(next.port ?? undefined).catch(() => {});
+          }
           window.setTimeout(() => {
             if (active && next.url) onLocalReady(next.url);
           }, 600);
@@ -197,6 +204,17 @@ export const DesktopOnboarding: React.FC<DesktopOnboardingProps> = ({
                 className="accent-[#2D2A26]"
               />
               <span>开机自动启动本地服务（后台静默运行，不弹窗打扰）</span>
+            </label>
+
+            <label className="flex items-center gap-2 text-xs text-[#24221F] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={enableTunnel}
+                disabled={isStarting || isRunning}
+                onChange={(e) => setEnableTunnel(e.target.checked)}
+                className="accent-[#2D2A26]"
+              />
+              <span>同时自动开启 Cloudflare 免费远程隧道（供手机随时远程连接）</span>
             </label>
           </div>
 

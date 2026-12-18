@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronUp,
   KeyRound,
+  Link2,
   Loader2,
   Mail,
   Server,
@@ -17,6 +18,7 @@ import {
   type AuthSession,
   type ServerConfig,
 } from '../api';
+import { decodePairingCode, savePairResolver } from '../utils/pairing';
 import { isTauriRuntime } from '../utils/tauri';
 
 interface LoginViewProps {
@@ -36,6 +38,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ initialBaseUrl, onSuccess 
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(initialBaseUrl);
   const [showAdvanced, setShowAdvanced] = useState(Boolean(initialBaseUrl) || inTauri);
+  const [showPairInput, setShowPairInput] = useState(false);
+  const [pairCodeInput, setPairCodeInput] = useState('');
+  const [pairNotice, setPairNotice] = useState<string | null>(null);
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -283,24 +288,89 @@ export const LoginView: React.FC<LoginViewProps> = ({ initialBaseUrl, onSuccess 
               </div>
             )}
 
-            {/* Collapsible backend URL */}
-            <div className="pt-0.5">
-              <button
-                type="button"
-                onClick={() => setShowAdvanced((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-xs text-[#6E6961] hover:text-[#24221F] transition-colors cursor-pointer"
-              >
-                <Server className="w-3.5 h-3.5" />
-                <span>后端服务器地址</span>
-                {showAdvanced ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
-              </button>
+            {/* Collapsible backend URL & PC pairing code */}
+            <div className="pt-0.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs text-[#6E6961] hover:text-[#24221F] transition-colors cursor-pointer"
+                >
+                  <Server className="w-3.5 h-3.5" />
+                  <span>后端服务器地址</span>
+                  {showAdvanced ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPairInput((v) => !v);
+                    setPairNotice(null);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs text-[#6E6961] hover:text-[#24221F] transition-colors cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span>粘贴电脑配对码</span>
+                </button>
+              </div>
+
+              {showPairInput && (
+                <div className="p-3 rounded-xl bg-[#FAF8F5] border border-[#E6E1D8] space-y-2">
+                  <label className="block text-[11px] font-medium text-[#6E6961]">
+                    粘贴电脑端「设置 → 连接配置档」复制的配对码（qjchat://pair?...）
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={pairCodeInput}
+                      onChange={(e) => setPairCodeInput(e.target.value)}
+                      placeholder="qjchat://pair?data=..."
+                      disabled={loading}
+                      className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono bg-[#FFFFFF] border border-[#E6E1D8] rounded-lg text-[#24221F] placeholder:text-[#9D968C] focus:outline-none focus:border-[#2D2A26]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const parsed = decodePairingCode(pairCodeInput);
+                        if (!parsed) {
+                          setError('配对码格式无效，请从电脑端重新复制。');
+                          return;
+                        }
+                        setError(null);
+                        setBaseUrl(parsed.url);
+                        setShowAdvanced(true);
+                        if (parsed.workerUrl && parsed.deviceId && parsed.readSecret) {
+                          savePairResolver({
+                            workerUrl: parsed.workerUrl,
+                            deviceId: parsed.deviceId,
+                            readSecret: parsed.readSecret,
+                          });
+                          setPairNotice('已自动填入远程地址，并启用电脑重启后自动寻址。');
+                        } else {
+                          setPairNotice('已自动填入电脑端远程地址，输入账号密码即可登录。');
+                        }
+                        setShowPairInput(false);
+                        setPairCodeInput('');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#2D2A26] hover:bg-[#1E1C19] text-[#FAF8F5] text-xs font-medium shrink-0 cursor-pointer"
+                    >
+                      应用
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {pairNotice && (
+                <div className="text-[11px] text-[#2E7D5B] bg-[#2E7D5B]/8 border border-[#2E7D5B]/20 rounded-xl px-3 py-2">
+                  {pairNotice}
+                </div>
+              )}
 
               {showAdvanced && (
-                <div className="mt-2.5 p-3 rounded-xl bg-[#FAF8F5] border border-[#E6E1D8]">
+                <div className="p-3 rounded-xl bg-[#FAF8F5] border border-[#E6E1D8]">
                   <label
                     htmlFor="login-baseurl"
                     className="block text-[11px] font-medium text-[#6E6961] mb-1"

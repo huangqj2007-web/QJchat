@@ -4,13 +4,16 @@ import {
   Check,
   CheckCircle2,
   Cloud,
+  Copy,
   Cpu,
   Download,
   FileText,
   FolderOpen,
+  Globe,
   HardDrive,
   Image as ImageIcon,
   KeyRound,
+  Link2,
   Loader2,
   LogOut,
   Pencil,
@@ -44,17 +47,24 @@ import {
   speakText,
   stopAllSpeech,
 } from '../utils/speech';
+import { encodePairingCode } from '../utils/pairing';
 import {
   getBackendStatus,
+  getTunnelStatus,
   isAutostartEnabled,
   isTauriDesktop,
   listenBackendStatus,
+  listenTunnelStatus,
   openDataDir,
   pickDirectory,
   setAutostartEnabled,
+  setTunnelWorkerUrl,
   setupAndStartBackend,
+  startTunnel,
   stopBackend,
+  stopTunnel,
   type LocalBackendStatus,
+  type TunnelStatus,
 } from '../utils/tauri';
 import {
   AdminDocsPanel,
@@ -180,7 +190,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     Record<string, { ok: boolean; text: string }>
   >({});
 
-  // Desktop local Open WebUI engine status (hidden on web & mobile)
+  // Desktop local Open WebUI engine & Cloudflare tunnel status (hidden on web & mobile)
   const inTauriDesktop = isTauriDesktop();
   const [localBackend, setLocalBackend] = useState<LocalBackendStatus | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
@@ -189,6 +199,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [draftLocalCnMirror, setDraftLocalCnMirror] = useState(true);
   const [autostartOn, setAutostartOn] = useState(false);
   const [togglingAutostart, setTogglingAutostart] = useState(false);
+  const [tunnelStatus, setTunnelStatus] = useState<TunnelStatus | null>(null);
+  const [tunnelBusy, setTunnelBusy] = useState(false);
+  const [tunnelActionError, setTunnelActionError] = useState<string | null>(null);
+  const [draftWorkerUrl, setDraftWorkerUrl] = useState('');
+  const [savingWorkerUrl, setSavingWorkerUrl] = useState(false);
+  const [copiedTunnelField, setCopiedTunnelField] = useState<'url' | 'pair' | null>(null);
   const baseUrlRef = React.useRef(baseUrl);
   baseUrlRef.current = baseUrl;
   const onUpdateConnectionRef = React.useRef(onUpdateConnection);
@@ -198,15 +214,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!open || !inTauriDesktop) return;
     let active = true;
     let unlisten: (() => void) | null = null;
+    let unlistenTunnel: (() => void) | null = null;
     setLocalActionError(null);
+    setTunnelActionError(null);
     (async () => {
       try {
-        const [s, auto] = await Promise.all([getBackendStatus(), isAutostartEnabled()]);
+        const [s, auto, t] = await Promise.all([
+          getBackendStatus(),
+          isAutostartEnabled(),
+          getTunnelStatus(),
+        ]);
         if (active) {
           setLocalBackend(s);
           setDraftLocalDir(s.dataDir || '');
           setDraftLocalCnMirror(s.useCnMirror);
           setAutostartOn(auto);
+          setTunnelStatus(t);
+          setDraftWorkerUrl(t.workerUrl || '');
         }
         unlisten = await listenBackendStatus((next) => {
           if (active) {
@@ -216,6 +240,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }
           }
         });
+        unlistenTunnel = await listenTunnelStatus((nextTunnel) => {
+          if (active) {
+            setTunnelStatus(nextTunnel);
+          }
+        });
       } catch {
         // ignore
       }
@@ -223,6 +252,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return () => {
       active = false;
       unlisten?.();
+      unlistenTunnel?.();
     };
   }, [open, inTauriDesktop]);
 
@@ -1251,6 +1281,193 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               autostartOn ? 'translate-x-4.5' : 'translate-x-0.5'
                             }`}
                           />
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {/* Desktop-only Cloudflare Quick Tunnel & mobile pairing card */}
+                {inTauriDesktop && tunnelStatus?.supported && (
+                  <section className="p-4 rounded-2xl bg-[#FAF8F5] border border-[#E6E0D6] space-y-3">
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <Globe className="w-4 h-4 text-[#2D2A26] shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-xs font-semibold text-[#24221F]">
+                              手机远程连接（Cloudflare 免费隧道）
+                            </h3>
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
+                                tunnelStatus.state === 'running'
+                                  ? 'bg-[#2E7D5B]/12 text-[#2E7D5B]'
+                                  : tunnelStatus.state === 'starting' || tunnelStatus.state === 'downloading'
+                                    ? 'bg-[#B07D2B]/15 text-[#B07D2B]'
+                                    : tunnelStatus.state === 'error'
+                                      ? 'bg-[#C44536]/12 text-[#C44536]'
+                                      : 'bg-[#E6E0D6] text-[#6E6961]'
+                              }`}
+                            >
+                              {tunnelStatus.stage}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#6E6961] mt-1 leading-relaxed">
+                            无需注册账号或购买域名，自动生成公网 HTTPS 地址供手机端外网访问本机 Open WebUI。
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {tunnelStatus.state === 'running' ||
+                        tunnelStatus.state === 'starting' ||
+                        tunnelStatus.state === 'downloading' ? (
+                          <button
+                            type="button"
+                            disabled={tunnelBusy}
+                            onClick={async () => {
+                              setTunnelBusy(true);
+                              setTunnelActionError(null);
+                              try {
+                                const next = await stopTunnel();
+                                setTunnelStatus(next);
+                              } catch (err) {
+                                setTunnelActionError(err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setTunnelBusy(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#E6E0D6] hover:bg-[#EFECE6] disabled:opacity-50 text-[11px] font-medium text-[#C44536] cursor-pointer"
+                          >
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>停止隧道</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={tunnelBusy}
+                            onClick={async () => {
+                              setTunnelBusy(true);
+                              setTunnelActionError(null);
+                              try {
+                                const next = await startTunnel(
+                                  localBackend?.port ?? undefined,
+                                  draftWorkerUrl.trim() || undefined,
+                                );
+                                setTunnelStatus(next);
+                              } catch (err) {
+                                setTunnelActionError(err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setTunnelBusy(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#2D2A26] hover:bg-[#1E1C19] disabled:opacity-50 text-[11px] font-medium text-[#FAF8F5] cursor-pointer"
+                          >
+                            {tunnelBusy ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Play className="w-3 h-3 fill-current" />
+                            )}
+                            <span>开启远程隧道</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {tunnelStatus.tunnelUrl && (
+                      <div className="p-3 rounded-xl bg-[#FFFFFF] border border-[#E6E0D6] space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono text-[#24221F] truncate">
+                            {tunnelStatus.tunnelUrl}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(tunnelStatus.tunnelUrl || '');
+                              setCopiedTunnelField('url');
+                              window.setTimeout(() => setCopiedTunnelField(null), 1800);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F2EFE9] hover:bg-[#E6E0D6] text-[11px] font-medium text-[#24221F] shrink-0 cursor-pointer"
+                          >
+                            {copiedTunnelField === 'url' ? (
+                              <Check className="w-3 h-3 text-[#2E7D5B]" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            <span>{copiedTunnelField === 'url' ? '已复制' : '复制网址'}</span>
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-[#E6E0D6]/60">
+                          <span className="text-[11px] text-[#6E6961]">
+                            {tunnelStatus.syncedToWorker
+                              ? '已同步到云端寻址 Worker，手机重启后自动跟新地址'
+                              : '复制配对码后在手机端登录页一键粘贴即可连接'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const code = encodePairingCode({
+                                url: tunnelStatus.tunnelUrl || '',
+                                lanUrl: tunnelStatus.lanUrl || undefined,
+                                workerUrl: tunnelStatus.workerUrl || undefined,
+                                deviceId: tunnelStatus.deviceId || undefined,
+                                readSecret: tunnelStatus.readSecret || undefined,
+                              });
+                              void navigator.clipboard.writeText(code);
+                              setCopiedTunnelField('pair');
+                              window.setTimeout(() => setCopiedTunnelField(null), 2000);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2D2A26] hover:bg-[#1E1C19] text-[#FAF8F5] text-[11px] font-medium shrink-0 cursor-pointer"
+                          >
+                            {copiedTunnelField === 'pair' ? (
+                              <Check className="w-3 h-3" />
+                            ) : (
+                              <Link2 className="w-3 h-3" />
+                            )}
+                            <span>{copiedTunnelField === 'pair' ? '已复制配对码' : '复制手机配对码'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {(tunnelActionError || tunnelStatus.error) && (
+                      <p className="text-[11px] text-[#C44536] leading-snug">
+                        {tunnelActionError || tunnelStatus.error}
+                      </p>
+                    )}
+
+                    {/* Optional Cloudflare Worker auto-resolver for seamless reboot reconnect */}
+                    <div className="pt-2 border-t border-[#E6E0D6]/80 space-y-1.5">
+                      <label className="block text-[11px] text-[#6E6961]">
+                        云端自动寻址 Worker 地址（可选：填写后电脑重启会自动推送新地址给手机，免重新配对）
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="url"
+                          value={draftWorkerUrl}
+                          disabled={savingWorkerUrl}
+                          onChange={(e) => setDraftWorkerUrl(e.target.value)}
+                          placeholder="https://your-worker.workers.dev"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] font-mono bg-[#FFFFFF] border border-[#E6E0D6] rounded-xl text-[#24221F] focus:outline-none focus:border-[#2D2A26] disabled:opacity-60"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingWorkerUrl}
+                          onClick={async () => {
+                            setSavingWorkerUrl(true);
+                            setTunnelActionError(null);
+                            try {
+                              const next = await setTunnelWorkerUrl(draftWorkerUrl.trim());
+                              setTunnelStatus(next);
+                            } catch (err) {
+                              setTunnelActionError(err instanceof Error ? err.message : String(err));
+                            } finally {
+                              setSavingWorkerUrl(false);
+                            }
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-[#FFFFFF] border border-[#E6E0D6] hover:bg-[#EFECE6] disabled:opacity-50 text-[11px] font-medium text-[#24221F] shrink-0 cursor-pointer"
+                        >
+                          {savingWorkerUrl ? '保存中…' : '保存'}
                         </button>
                       </div>
                     </div>

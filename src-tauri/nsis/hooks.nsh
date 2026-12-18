@@ -24,7 +24,7 @@ Var /GLOBAL QJchatAutoSetupCb
 
 Function QJchatFinishShow
   ; Place below Tauri's default Run and Create Desktop Shortcut checkboxes (unchecked by default)
-  ${NSD_CreateCheckbox} 120u 150u 195u 14u "自动配置本地 Open WebUI 服务器"
+  ${NSD_CreateCheckbox} 120u 150u 235u 14u "自动配置本地服务器与 Cloudflare 远程连接"
   Pop $QJchatAutoSetupCb
   SetCtlColors $QJchatAutoSetupCb "" "FFFFFF"
   ${NSD_Uncheck} $QJchatAutoSetupCb

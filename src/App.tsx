@@ -109,6 +109,7 @@ import {
   saveTools,
   saveTtsPrefs,
 } from './utils/storage';
+import { loadPairResolver, resolveLatestTunnelUrl } from './utils/pairing';
 import {
   getBackendStatus,
   getInstallPrefs,
@@ -368,6 +369,32 @@ export const App: React.FC = () => {
       }
     })();
   }, [desktopOnboarded]);
+
+  // Auto-resolve latest Cloudflare tunnel URL on startup if paired with a Worker resolver
+  useEffect(() => {
+    const resolver = loadPairResolver();
+    if (!resolver) return;
+    let active = true;
+    resolveLatestTunnelUrl(resolver)
+      .then((resolved) => {
+        if (!active || !resolved?.tunnelUrl) return;
+        const nextUrl = resolved.tunnelUrl;
+        setBaseUrl((prev) => {
+          if (prev === nextUrl) return prev;
+          saveBaseUrl(nextUrl);
+          return nextUrl;
+        });
+        setProfiles((prev) => {
+          const updated = prev.map((p) => (p.id === activeProfileId ? { ...p, baseUrl: nextUrl } : p));
+          saveBackendProfiles(updated);
+          return updated;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activeProfileId]);
 
   // ArrowUp quick edit last user message
   const [forceEditMessageId, setForceEditMessageId] = useState<string | null>(null);
