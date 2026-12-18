@@ -33,15 +33,34 @@ async function proxyToOpenWebUI(request, env) {
   const reqUrl = new URL(request.url);
   const targetUrl = `${upstream}${reqUrl.pathname}${reqUrl.search}`;
   const upstreamOrigin = new URL(upstream).origin;
+  const isTokenAuthRequest =
+    reqUrl.pathname === '/api/v1/auths/signin' || reqUrl.pathname === '/api/v1/auths/signup';
 
   const headers = new Headers();
   for (const [k, v] of request.headers.entries()) {
-    if (!HOP_BY_HOP.has(k.toLowerCase())) {
-      headers.set(k, v);
+    const lower = k.toLowerCase();
+    if (HOP_BY_HOP.has(lower)) continue;
+    if (
+      isTokenAuthRequest &&
+      (lower === 'origin' ||
+        lower === 'referer' ||
+        lower === 'cookie' ||
+        lower === 'user-agent' ||
+        lower.startsWith('sec-fetch-') ||
+        lower.startsWith('sec-ch-ua'))
+    ) {
+      continue;
     }
+    headers.set(k, v);
   }
-  headers.set('Origin', upstreamOrigin);
-  headers.set('Referer', `${upstreamOrigin}/`);
+
+  if (isTokenAuthRequest) {
+    // Request Open WebUI 0.14.2 non-browser JWT token in response body instead of short-lived browser refresh cookie
+    headers.set('User-Agent', 'QJchat-Client/1.0');
+  } else {
+    headers.set('Origin', upstreamOrigin);
+    headers.set('Referer', `${upstreamOrigin}/`);
+  }
 
   const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
   const upstreamRes = await fetch(targetUrl, {

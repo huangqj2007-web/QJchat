@@ -128,11 +128,22 @@ export async function appFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     }
     const headers = new Headers(init?.headers);
     let targetOrigin = '';
+    let isTokenAuthRequest = false;
     try {
       const urlStr =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      targetOrigin = new URL(urlStr).origin;
-      if (targetOrigin && targetOrigin !== 'null') {
+      const parsedUrl = new URL(urlStr);
+      targetOrigin = parsedUrl.origin;
+      isTokenAuthRequest =
+        parsedUrl.pathname === '/api/v1/auths/signin' ||
+        parsedUrl.pathname === '/api/v1/auths/signup';
+      if (isTokenAuthRequest) {
+        // Request Open WebUI 0.14.2 non-browser JWT token in response body instead of short-lived browser cookie
+        headers.delete('Origin');
+        headers.delete('Referer');
+        headers.delete('Cookie');
+        headers.set('User-Agent', 'QJchat-Client/1.0');
+      } else if (targetOrigin && targetOrigin !== 'null') {
         if (!headers.has('Origin')) {
           headers.set('Origin', targetOrigin);
         }
@@ -155,7 +166,7 @@ export async function appFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       // ignore invalid/relative URLs
     }
     const response = await cachedTauriFetch(input, { ...init, headers });
-    if (targetOrigin && targetOrigin !== 'null') {
+    if (!isTokenAuthRequest && targetOrigin && targetOrigin !== 'null') {
       persistResponseCookies(targetOrigin, response.headers);
     }
     return response;
