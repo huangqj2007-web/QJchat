@@ -1,0 +1,227 @@
+name: Build QJchat Apps (Windows & Android)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows Installer (NSIS)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Download uv sidecar (Windows x64)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
+          $zipPath = Join-Path $env:RUNNER_TEMP "uv-win64.zip"
+          $extractDir = Join-Path $env:RUNNER_TEMP "uv-win64"
+          Invoke-WebRequest -Uri "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip" -OutFile $zipPath
+          if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          $uvExe = Get-ChildItem -Path $extractDir -Recurse -Filter "uv.exe" | Select-Object -First 1
+          if (-not $uvExe) { throw "uv.exe not found in downloaded archive" }
+          Copy-Item -Path $uvExe.FullName -Destination "src-tauri/binaries/uv-x86_64-pc-windows-msvc.exe" -Force
+          Get-Item "src-tauri/binaries/uv-x86_64-pc-windows-msvc.exe" | Select-Object Name, Length
+
+      - name: Build Tauri Windows NSIS installer
+        run: npx tauri build --config src-tauri/tauri.windows.conf.json
+
+      - name: Package Windows installer artifact
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
+          $exe = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "NSIS setup .exe not found" }
+          Copy-Item -Path $exe.FullName -Destination "release-out/QJchat-Setup.exe" -Force
+          Get-Item "release-out/QJchat-Setup.exe" | Select-Object Name, Length
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QJchat-Windows-EXE
+          path: release-out/QJchat-Setup.exe
+
+  build-android:
+    name: Build Android APK (arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Rust stable (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Configure Android SDK and NDK environment
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          NDK="$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$NDK" ]; then
+            echo "NDK not found under $SDK/ndk"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "Using ANDROID_HOME=$SDK"
+          echo "Using NDK_HOME=$NDK"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Initialize Tauri Android project
+        run: |
+          set -euo pipefail
+          npx tauri android init --ci
+          if [ -d "src-tauri/icons/android" ]; then
+            cp -r src-tauri/icons/android/* src-tauri/gen/android/app/src/main/res/
+          fi
+
+      - name: Enable cleartext HTTP for LAN Open WebUI access
+        run: |
+          set -euo pipefail
+          MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
+          if ! grep -q 'android:usesCleartextTraffic' "$MANIFEST"; then
+            sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
+          fi
+          grep -n 'application' "$MANIFEST"
+
+      - name: Build Android APK (aarch64)
+        run: npx tauri android build --apk --target aarch64
+
+      - name: Align and sign Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          ZIPALIGN="$BUILD_TOOLS/zipalign"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+
+          RAW_APK="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)"
+          if [ -z "$RAW_APK" ]; then
+            echo "No APK produced by Tauri build"
+            exit 1
+          fi
+          echo "Found APK: $RAW_APK"
+
+          mkdir -p release-out
+          ALIGNED_APK="/tmp/qjchat-aligned.apk"
+          SIGNED_APK="release-out/QJchat-android-arm64.apk"
+          "$ZIPALIGN" -p -f 4 "$RAW_APK" "$ALIGNED_APK"
+
+          KEYSTORE_PATH="/tmp/qjchat-release.jks"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ]; then
+            echo "Using repository signing keystore secret"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          else
+            echo "Generating temporary self-signed release keystore"
+            KS_PASS="qjchat-temp-store"
+            KEY_ALIAS="qjchat"
+            KEY_PASS="qjchat-temp-store"
+            rm -f "$KEYSTORE_PATH"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 3650 \
+              -alias "$KEY_ALIAS" \
+              -storepass "$KS_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=QJchat, OU=App, O=QJchat, L=Unknown, ST=Unknown, C=CN"
+          fi
+
+          "$APKSIGNER" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+
+          "$APKSIGNER" verify --verbose "$SIGNED_APK"
+          rm -f "$KEYSTORE_PATH" "$ALIGNED_APK"
+          ls -lh "$SIGNED_APK"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QJchat-Android-APK
+          path: release-out/QJchat-android-arm64.apk
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/QJchat-Setup.exe
+            release-assets/QJchat-android-arm64.apk

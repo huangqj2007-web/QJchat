@@ -1,0 +1,94 @@
+export interface LocalBackendStatus {
+  supported: boolean;
+  state: 'stopped' | 'starting' | 'running' | 'error';
+  stage: string;
+  port: number | null;
+  url: string | null;
+  dataDir: string;
+  useCnMirror: boolean;
+  error: string | null;
+}
+
+export interface LocalBackendLogEvent {
+  line: string;
+  stream: 'stdout' | 'stderr' | 'system';
+}
+
+const UNSUPPORTED_STATUS: LocalBackendStatus = {
+  supported: false,
+  state: 'stopped',
+  stage: '不支持',
+  port: null,
+  url: null,
+  dataDir: '',
+  useCnMirror: true,
+  error: null,
+};
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+export function isTauriMobile(): boolean {
+  if (!isTauriRuntime()) return false;
+  return /android|iphone|ipad|ipod/i.test(navigator.userAgent || '');
+}
+
+export function isTauriDesktop(): boolean {
+  return isTauriRuntime() && !isTauriMobile();
+}
+
+export async function getBackendStatus(): Promise<LocalBackendStatus> {
+  if (!isTauriRuntime()) return UNSUPPORTED_STATUS;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<LocalBackendStatus>('get_backend_status');
+}
+
+export async function setupAndStartBackend(
+  dataDir: string,
+  useCnMirror: boolean,
+): Promise<LocalBackendStatus> {
+  if (!isTauriDesktop()) return UNSUPPORTED_STATUS;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<LocalBackendStatus>('setup_and_start_backend', { dataDir, useCnMirror });
+}
+
+export async function stopBackend(): Promise<LocalBackendStatus> {
+  if (!isTauriDesktop()) return UNSUPPORTED_STATUS;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<LocalBackendStatus>('stop_backend');
+}
+
+export async function restartBackend(): Promise<LocalBackendStatus> {
+  if (!isTauriDesktop()) return UNSUPPORTED_STATUS;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<LocalBackendStatus>('restart_backend');
+}
+
+export async function openDataDir(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('open_data_dir');
+}
+
+export async function pickDirectory(): Promise<string | null> {
+  if (!isTauriDesktop()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string | null>('pick_directory');
+}
+
+export async function listenBackendStatus(
+  cb: (status: LocalBackendStatus) => void,
+): Promise<() => void> {
+  if (!isTauriDesktop()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<LocalBackendStatus>('backend-status', (ev) => cb(ev.payload));
+}
+
+export async function listenBackendLog(
+  cb: (entry: LocalBackendLogEvent) => void,
+): Promise<() => void> {
+  if (!isTauriDesktop()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<LocalBackendLogEvent>('backend-log', (ev) => cb(ev.payload));
+}

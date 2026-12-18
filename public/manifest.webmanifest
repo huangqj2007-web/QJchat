@@ -1,0 +1,16 @@
+{
+  "name": "QJchat",
+  "short_name": "QJchat",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF8F5",
+  "theme_color": "#FAF8F5",
+  "description": "QJchat — 简洁、高效的 AI 对话客户端",
+  "icons": [
+    {
+      "src": "/app-icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png"
+    }
+  ]
+}

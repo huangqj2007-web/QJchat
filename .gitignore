@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build output & TypeScript incremental cache
+dist/
+*.tsbuildinfo
+
+# Tauri generated artifacts & sidecar binaries
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Logs & temporary files
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.log
+*.bak
+*.old
+*.tmp
+
+# Editor & OS metadata
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

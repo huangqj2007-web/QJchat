@@ -1,0 +1,252 @@
+use serde::{Deserialize, Serialize};
+
+#[cfg(target_os = "windows")]
+mod backend_windows;
+
+#[cfg(target_os = "windows")]
+use backend_windows::BackendManager;
+
+#[cfg(target_os = "windows")]
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Manager, RunEvent,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendConfig {
+    pub data_dir: String,
+    pub use_cn_mirror: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendStatus {
+    pub supported: bool,
+    pub state: String,
+    pub stage: String,
+    pub port: Option<u16>,
+    pub url: Option<String>,
+    pub data_dir: String,
+    pub use_cn_mirror: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendLogEvent {
+    pub line: String,
+    pub stream: String,
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn get_backend_status(manager: tauri::State<'_, BackendManager>) -> BackendStatus {
+    manager.status()
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn get_backend_status() -> BackendStatus {
+    BackendStatus {
+        supported: false,
+        state: "stopped".to_string(),
+        stage: "不支持".to_string(),
+        port: None,
+        url: None,
+        data_dir: String::new(),
+        use_cn_mirror: true,
+        error: None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn setup_and_start_backend(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, BackendManager>,
+    data_dir: String,
+    use_cn_mirror: bool,
+) -> Result<BackendStatus, String> {
+    manager.start(&app, data_dir, use_cn_mirror)
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn setup_and_start_backend(
+    _data_dir: String,
+    _use_cn_mirror: bool,
+) -> Result<BackendStatus, String> {
+    Err("仅 Windows 桌面端支持本地托管后端".to_string())
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn stop_backend(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, BackendManager>,
+) -> BackendStatus {
+    manager.stop(Some(&app))
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn stop_backend() -> BackendStatus {
+    get_backend_status()
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn restart_backend(
+    app: tauri::AppHandle,
+    manager: tauri::State<'_, BackendManager>,
+) -> Result<BackendStatus, String> {
+    let cur = manager.status();
+    manager.start(&app, cur.data_dir, cur.use_cn_mirror)
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn restart_backend() -> Result<BackendStatus, String> {
+    Err("仅 Windows 桌面端支持本地托管后端".to_string())
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn open_data_dir(manager: tauri::State<'_, BackendManager>) -> Result<(), String> {
+    manager.open_data_dir()
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn open_data_dir() -> Result<(), String> {
+    Err("仅 Windows 桌面端支持打开本地数据目录".to_string())
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+async fn pick_directory(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("选择 QJchat 数据目录")
+            .blocking_pick_folder()
+            .and_then(|fp| fp.into_path().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("打开目录选择器失败：{}", e))
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+async fn pick_directory() -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+#[cfg(target_os = "windows")]
+fn setup_windows_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "显示 QJchat", true, None::<&str>)?;
+    let restart_item = MenuItem::with_id(app, "restart", "重启本地后端", true, None::<&str>)?;
+    let open_data_item = MenuItem::with_id(app, "open_data", "打开数据目录", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "彻底退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_item, &restart_item, &open_data_item, &quit_item])?;
+
+    let mut builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .tooltip("QJchat")
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+            "restart" => {
+                let manager = app.state::<BackendManager>().inner().clone();
+                let cur = manager.status();
+                let app_c = app.clone();
+                std::thread::spawn(move || {
+                    let _ = manager.start(&app_c, cur.data_dir, cur.use_cn_mirror);
+                });
+            }
+            "open_data" => {
+                let manager = app.state::<BackendManager>();
+                let _ = manager.open_data_dir();
+            }
+            "quit" => {
+                let manager = app.state::<BackendManager>();
+                manager.stop(None);
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+
+    builder.build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            get_backend_status,
+            setup_and_start_backend,
+            stop_backend,
+            restart_backend,
+            open_data_dir,
+            pick_directory
+        ]);
+
+    #[cfg(target_os = "windows")]
+    {
+        let app = builder
+            .setup(|app| {
+                let cfg = backend_windows::load_saved_config(app.handle());
+                app.manage(BackendManager::new(cfg));
+                setup_windows_tray(app)?;
+                Ok(())
+            })
+            .build(tauri::generate_context!())
+            .expect("error while building QJchat");
+
+        app.run(|app_handle, event| {
+            if let RunEvent::Exit = event {
+                let manager = app_handle.state::<BackendManager>();
+                manager.stop(None);
+            }
+        });
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        builder
+            .run(tauri::generate_context!())
+            .expect("error while running QJchat");
+    }
+}
