@@ -683,7 +683,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="fixed inset-0 bg-[#24221F]/30 backdrop-blur-[1px]"
             onClick={onCloseMobile}
           />
-          <div className="relative z-10 h-full max-w-[82vw] shadow-2xl">{sidebarBody}</div>
+          <div
+            className="relative z-10 h-full max-w-[82vw] bg-[#F4F1EB] shadow-2xl box-border"
+            style={{
+              paddingTop: 'var(--qj-safe-top)',
+              paddingBottom: 'var(--qj-safe-bottom)',
+            }}
+          >
+            {sidebarBody}
+          </div>
         </div>
       )}
     </>

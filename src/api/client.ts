@@ -3,11 +3,121 @@ import { isTauriRuntime } from '../utils/tauri';
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 let cachedTauriFetch: FetchLike | null = null;
 
+const TAURI_COOKIE_JAR_KEY = 'qjchat_tauri_cookies_v1';
+
+type TauriCookieJar = Record<string, Record<string, string>>;
+
+function loadTauriCookieJar(): TauriCookieJar {
+  try {
+    const raw = localStorage.getItem(TAURI_COOKIE_JAR_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as TauriCookieJar) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveTauriCookieJar(jar: TauriCookieJar): void {
+  try {
+    localStorage.setItem(TAURI_COOKIE_JAR_KEY, JSON.stringify(jar));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function splitCombinedSetCookie(headerValue: string): string[] {
+  return headerValue
+    .split(/,(?=\s*[!#$%&'*+\-.^_`|~0-9A-Za-z]+=)/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function extractSetCookieHeaders(headers: Headers): string[] {
+  const withGetSetCookie = headers as Headers & { getSetCookie?: () => string[] };
+  if (typeof withGetSetCookie.getSetCookie === 'function') {
+    const list = withGetSetCookie.getSetCookie().filter(Boolean);
+    if (list.length > 0) return list;
+  }
+  const combined = headers.get('set-cookie');
+  return combined ? splitCombinedSetCookie(combined) : [];
+}
+
+function persistResponseCookies(origin: string, responseHeaders: Headers): void {
+  const setCookies = extractSetCookieHeaders(responseHeaders);
+  if (setCookies.length === 0) return;
+
+  const jar = loadTauriCookieJar();
+  const originJar: Record<string, string> = { ...(jar[origin] || {}) };
+  let changed = false;
+
+  for (const rawCookie of setCookies) {
+    const segments = rawCookie.split(';').map((s) => s.trim());
+    const pair = segments[0];
+    if (!pair) continue;
+    const eqIdx = pair.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = pair.slice(0, eqIdx).trim();
+    const value = pair.slice(eqIdx + 1).trim();
+    if (!name) continue;
+
+    const attrsLower = segments.slice(1).map((s) => s.toLowerCase());
+    const isExpired =
+      !value ||
+      attrsLower.some((a) => {
+        if (a.startsWith('max-age=')) {
+          const secs = Number(a.slice('max-age='.length));
+          return Number.isFinite(secs) && secs <= 0;
+        }
+        if (a.startsWith('expires=')) {
+          const ts = Date.parse(a.slice('expires='.length));
+          return Number.isFinite(ts) && ts <= Date.now();
+        }
+        return false;
+      });
+
+    if (isExpired) {
+      if (name in originJar) {
+        delete originJar[name];
+        changed = true;
+      }
+    } else if (originJar[name] !== value) {
+      originJar[name] = value;
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    if (Object.keys(originJar).length === 0) {
+      delete jar[origin];
+    } else {
+      jar[origin] = originJar;
+    }
+    saveTauriCookieJar(jar);
+  }
+}
+
+export function clearTauriCookiesForBaseUrl(baseUrl: string): void {
+  if (!isTauriRuntime()) return;
+  try {
+    const origin = new URL(normalizeBaseUrl(baseUrl)).origin;
+    if (!origin || origin === 'null') return;
+    const jar = loadTauriCookieJar();
+    if (origin in jar) {
+      delete jar[origin];
+      saveTauriCookieJar(jar);
+    }
+  } catch {
+    // ignore invalid URLs
+  }
+}
+
 /**
  * Unified runtime fetch:
  * - In Tauri (Windows desktop / Android), uses `@tauri-apps/plugin-http` native fetch
  *   so requests are issued from Rust without `Origin: http://tauri.localhost`
- *   (avoiding Open WebUI 0.14.2 CSRF `Invalid request origin.` & WebView CORS blocks).
+ *   (avoiding Open WebUI 0.14.2 CSRF `Invalid request origin.` & WebView CORS blocks),
+ *   and persists session cookies per origin across app restarts.
  * - In regular browsers, delegates directly to `window.fetch` with zero overhead.
  */
 export async function appFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -17,10 +127,11 @@ export async function appFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       cachedTauriFetch = mod.fetch as unknown as FetchLike;
     }
     const headers = new Headers(init?.headers);
+    let targetOrigin = '';
     try {
       const urlStr =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      const targetOrigin = new URL(urlStr).origin;
+      targetOrigin = new URL(urlStr).origin;
       if (targetOrigin && targetOrigin !== 'null') {
         if (!headers.has('Origin')) {
           headers.set('Origin', targetOrigin);
@@ -28,11 +139,26 @@ export async function appFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         if (!headers.has('Referer')) {
           headers.set('Referer', `${targetOrigin}/`);
         }
+        if (!headers.has('Cookie')) {
+          const originCookies = loadTauriCookieJar()[targetOrigin];
+          if (originCookies) {
+            const cookieHeader = Object.entries(originCookies)
+              .map(([k, v]) => `${k}=${v}`)
+              .join('; ');
+            if (cookieHeader) {
+              headers.set('Cookie', cookieHeader);
+            }
+          }
+        }
       }
     } catch {
       // ignore invalid/relative URLs
     }
-    return cachedTauriFetch(input, { ...init, headers });
+    const response = await cachedTauriFetch(input, { ...init, headers });
+    if (targetOrigin && targetOrigin !== 'null') {
+      persistResponseCookies(targetOrigin, response.headers);
+    }
+    return response;
   }
   return window.fetch(input, init);
 }

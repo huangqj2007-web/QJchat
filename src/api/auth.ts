@@ -1,4 +1,4 @@
-import { ApiError, apiFetch } from './client';
+import { ApiError, apiFetch, clearTauriCookiesForBaseUrl } from './client';
 import type { AuthMode, AuthSession, AuthUser } from './types';
 
 export interface ServerConfig {
@@ -198,5 +198,7 @@ export async function signOut(baseUrl: string, token: string): Promise<void> {
     });
   } catch {
     // Best-effort signout; client-side session cleanup still proceeds.
+  } finally {
+    clearTauriCookiesForBaseUrl(baseUrl);
   }
 }

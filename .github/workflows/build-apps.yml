@@ -53,6 +53,11 @@ jobs:
           Copy-Item -Path $uvExe.FullName -Destination "src-tauri/binaries/uv-x86_64-pc-windows-msvc.exe" -Force
           Get-Item "src-tauri/binaries/uv-x86_64-pc-windows-msvc.exe" | Select-Object Name, Length
 
+      - name: Generate QJchat app icons
+        run: |
+          node scripts/generate-icon.mjs src-tauri/icons/app-icon.png
+          npx tauri icon src-tauri/icons/app-icon.png
+
       - name: Build Tauri Windows NSIS installer
         run: npx tauri build --config src-tauri/tauri.windows.conf.json
 
@@ -118,6 +123,12 @@ jobs:
 
       - name: Install npm dependencies
         run: npm ci
+
+      - name: Generate QJchat app icons
+        run: |
+          set -euo pipefail
+          node scripts/generate-icon.mjs src-tauri/icons/app-icon.png
+          npx tauri icon src-tauri/icons/app-icon.png
 
       - name: Initialize Tauri Android project
         run: |
