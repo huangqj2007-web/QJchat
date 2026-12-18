@@ -16,7 +16,23 @@ export async function appFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       const mod = await import('@tauri-apps/plugin-http');
       cachedTauriFetch = mod.fetch as unknown as FetchLike;
     }
-    return cachedTauriFetch(input, init);
+    const headers = new Headers(init?.headers);
+    try {
+      const urlStr =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const targetOrigin = new URL(urlStr).origin;
+      if (targetOrigin && targetOrigin !== 'null') {
+        if (!headers.has('Origin')) {
+          headers.set('Origin', targetOrigin);
+        }
+        if (!headers.has('Referer')) {
+          headers.set('Referer', `${targetOrigin}/`);
+        }
+      }
+    } catch {
+      // ignore invalid/relative URLs
+    }
+    return cachedTauriFetch(input, { ...init, headers });
   }
   return window.fetch(input, init);
 }
