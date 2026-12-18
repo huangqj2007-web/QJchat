@@ -1,6 +1,39 @@
 import { ApiError, apiFetch } from './client';
 import type { AuthMode, AuthSession, AuthUser } from './types';
 
+export interface ServerConfig {
+  status: boolean;
+  name?: string;
+  version?: string;
+  onboarding: boolean;
+  enableSignup: boolean;
+}
+
+interface RawOpenWebUIConfig {
+  status?: boolean;
+  name?: string;
+  version?: string;
+  onboarding?: boolean;
+  features?: {
+    enable_signup?: boolean;
+    auth?: boolean;
+  };
+}
+
+export async function getServerConfig(baseUrl: string): Promise<ServerConfig> {
+  const raw = await apiFetch<RawOpenWebUIConfig>(baseUrl, '/api/config', {
+    method: 'GET',
+    skipAuthRefresh: true,
+  });
+  return {
+    status: raw?.status !== false,
+    name: raw?.name,
+    version: raw?.version,
+    onboarding: Boolean(raw?.onboarding),
+    enableSignup: raw?.features?.enable_signup !== false,
+  };
+}
+
 interface OpenWebUISigninResponse {
   id?: string;
   name?: string;
@@ -42,6 +75,54 @@ export async function signInWithPassword(
   };
 
   // Open WebUI v0.14.2+ uses HttpOnly cookie sessions (SessionUserResponse without `token` in body)
+  if (!data.token) {
+    return {
+      mode: 'cookie',
+      token: '',
+      user,
+    };
+  }
+
+  return {
+    mode: 'jwt',
+    token: data.token,
+    user,
+  };
+}
+
+export async function signup(
+  baseUrl: string,
+  name: string,
+  email: string,
+  password: string,
+): Promise<AuthSession> {
+  const data = await apiFetch<OpenWebUISigninResponse>(baseUrl, '/api/v1/auths/signup', {
+    method: 'POST',
+    skipAuthRefresh: true,
+    body: JSON.stringify({
+      name: name.trim(),
+      email: email.trim(),
+      password,
+      profile_image_url: '/user.png',
+    }),
+  });
+
+  if (data.role === 'pending' || data.next_step === 'pending') {
+    throw new ApiError('注册成功，但账号正在等待管理员审核激活。', 403);
+  }
+
+  if (!data.token && !data.id && !data.email) {
+    throw new ApiError('注册响应中未返回有效会话或用户信息，请检查 Open WebUI 配置。', 500);
+  }
+
+  const user: AuthUser = {
+    id: data.id || 'user',
+    name: data.name || name.trim() || email.split('@')[0] || '用户',
+    email: data.email || email.trim(),
+    role: data.role || 'user',
+    profileImageUrl: data.profile_image_url,
+  };
+
   if (!data.token) {
     return {
       mode: 'cookie',

@@ -214,6 +214,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![
             get_backend_status,
             setup_and_start_backend,
@@ -223,13 +224,34 @@ pub fn run() {
             pick_directory
         ]);
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_autostart::init(
+        tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+        Some(vec!["--autostart"]),
+    ));
+
     #[cfg(target_os = "windows")]
     {
         let app = builder
             .setup(|app| {
+                let is_autostart = std::env::args().any(|a| a == "--autostart");
+                let has_cfg = backend_windows::has_saved_config(app.handle());
                 let cfg = backend_windows::load_saved_config(app.handle());
-                app.manage(BackendManager::new(cfg));
+                let manager = BackendManager::new(cfg.clone());
+                app.manage(manager.clone());
                 setup_windows_tray(app)?;
+
+                if is_autostart {
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.hide();
+                    }
+                    if has_cfg {
+                        let app_handle = app.handle().clone();
+                        std::thread::spawn(move || {
+                            let _ = manager.start(&app_handle, cfg.data_dir, cfg.use_cn_mirror);
+                        });
+                    }
+                }
                 Ok(())
             })
             .build(tauri::generate_context!())

@@ -46,10 +46,12 @@ import {
 } from '../utils/speech';
 import {
   getBackendStatus,
+  isAutostartEnabled,
   isTauriDesktop,
   listenBackendStatus,
   openDataDir,
   restartBackend,
+  setAutostartEnabled,
   type LocalBackendStatus,
 } from '../utils/tauri';
 import {
@@ -180,6 +182,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const inTauriDesktop = isTauriDesktop();
   const [localBackend, setLocalBackend] = useState<LocalBackendStatus | null>(null);
   const [restartingLocal, setRestartingLocal] = useState(false);
+  const [autostartOn, setAutostartOn] = useState(false);
+  const [togglingAutostart, setTogglingAutostart] = useState(false);
 
   useEffect(() => {
     if (!open || !inTauriDesktop) return;
@@ -187,8 +191,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     let unlisten: (() => void) | null = null;
     (async () => {
       try {
-        const s = await getBackendStatus();
-        if (active) setLocalBackend(s);
+        const [s, auto] = await Promise.all([getBackendStatus(), isAutostartEnabled()]);
+        if (active) {
+          setLocalBackend(s);
+          setAutostartOn(auto);
+        }
         unlisten = await listenBackendStatus((next) => {
           if (active) setLocalBackend(next);
         });
@@ -1105,6 +1112,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {localBackend.error && (
                       <p className="text-[11px] text-[#C44536] leading-snug">{localBackend.error}</p>
                     )}
+                    <div className="pt-2 border-t border-[#E6E0D6]/80 flex items-center justify-between gap-3">
+                      <span className="text-[11px] text-[#6E6961]">
+                        开机自动启动本地服务（静默驻留系统托盘，不弹窗打扰）
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={autostartOn}
+                        disabled={togglingAutostart}
+                        onClick={async () => {
+                          setTogglingAutostart(true);
+                          try {
+                            const next = await setAutostartEnabled(!autostartOn);
+                            setAutostartOn(next);
+                          } finally {
+                            setTogglingAutostart(false);
+                          }
+                        }}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                          autostartOn ? 'bg-[#2D2A26]' : 'bg-[#D8D2C7]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#FAF8F5] transition-transform ${
+                            autostartOn ? 'translate-x-4.5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
                   </section>
                 )}
 

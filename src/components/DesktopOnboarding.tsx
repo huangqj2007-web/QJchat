@@ -16,6 +16,7 @@ import {
   listenBackendLog,
   listenBackendStatus,
   pickDirectory,
+  setAutostartEnabled,
   setupAndStartBackend,
   type LocalBackendLogEvent,
   type LocalBackendStatus,
@@ -32,6 +33,7 @@ export const DesktopOnboarding: React.FC<DesktopOnboardingProps> = ({
 }) => {
   const [dataDir, setDataDir] = useState('');
   const [useCnMirror, setUseCnMirror] = useState(true);
+  const [autoStart, setAutoStart] = useState(true);
   const [status, setStatus] = useState<LocalBackendStatus | null>(null);
   const [logs, setLogs] = useState<LocalBackendLogEvent[]>([]);
   const [logsOpen, setLogsOpen] = useState(false);
@@ -99,11 +101,16 @@ export const DesktopOnboarding: React.FC<DesktopOnboardingProps> = ({
     }
   };
 
-  const handleStart = async () => {
+  const handleStart = async (mirrorOverride?: boolean) => {
+    const effectiveMirror = mirrorOverride ?? useCnMirror;
+    if (mirrorOverride !== undefined) {
+      setUseCnMirror(mirrorOverride);
+    }
     setInvokeError(null);
     setLogs([]);
     try {
-      const next = await setupAndStartBackend(dataDir, useCnMirror);
+      await setAutostartEnabled(autoStart).catch(() => {});
+      const next = await setupAndStartBackend(dataDir, effectiveMirror);
       setStatus(next);
     } catch (err) {
       setInvokeError(err instanceof Error ? err.message : String(err));
@@ -114,10 +121,17 @@ export const DesktopOnboarding: React.FC<DesktopOnboardingProps> = ({
   const isStarting = status?.state === 'starting';
   const isRunning = status?.state === 'running';
   const displayError = invokeError || (status?.state === 'error' ? status.error : null);
+  const combinedLogsText = logs.map((l) => l.line).join('\n') + '\n' + (displayError || '');
+  const isMirrorTlsConflict =
+    useCnMirror &&
+    Boolean(displayError) &&
+    /tls handshake eof|pypi\.tuna|hf-mirror|failed to download|error sending request|ssl|certificate/i.test(
+      combinedLogsText,
+    );
 
   return (
-    <div className="min-h-full w-full bg-[#FAF8F5] flex flex-col items-center justify-center px-4 py-10 overflow-y-auto">
-      <div className="w-full max-w-[500px] space-y-6">
+    <div className="h-full w-full overflow-y-auto bg-[#FAF8F5] flex flex-col px-4 py-10 sm:py-14">
+      <div className="w-full max-w-[500px] m-auto space-y-6">
         <div className="text-center">
           <h1 className="text-[28px] font-semibold tracking-[-0.03em] text-[#24221F]">QJchat</h1>
           <p className="mt-2 text-sm text-[#6E6961]">选择你的后端连接方式以开始使用</p>
@@ -173,6 +187,17 @@ export const DesktopOnboarding: React.FC<DesktopOnboardingProps> = ({
               />
               <span>启用国内镜像加速（清华 PyPI 源 / HF 镜像，推荐）</span>
             </label>
+
+            <label className="flex items-center gap-2 text-xs text-[#24221F] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoStart}
+                disabled={isStarting || isRunning}
+                onChange={(e) => setAutoStart(e.target.checked)}
+                className="accent-[#2D2A26]"
+              />
+              <span>开机自动启动本地服务（后台静默运行，不弹窗打扰）</span>
+            </label>
           </div>
 
           {/* Live stage status */}
@@ -200,9 +225,27 @@ export const DesktopOnboarding: React.FC<DesktopOnboardingProps> = ({
           )}
 
           {displayError && (
-            <div className="p-3 rounded-xl bg-[#C44536]/8 border border-[#C44536]/25 flex items-start gap-2 text-xs text-[#C44536]">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span className="leading-relaxed break-words">{displayError}</span>
+            <div className="p-3 rounded-xl bg-[#C44536]/8 border border-[#C44536]/25 space-y-2 text-xs text-[#C44536]">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-1 min-w-0">
+                  {isMirrorTlsConflict && (
+                    <p className="font-medium text-[#24221F]">
+                      检测到代理环境与国内镜像冲突，建议关闭国内镜像后重试。
+                    </p>
+                  )}
+                  <span className="leading-relaxed break-words block">{displayError}</span>
+                </div>
+              </div>
+              {isMirrorTlsConflict && (
+                <button
+                  type="button"
+                  onClick={() => void handleStart(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2D2A26] hover:bg-[#1E1C19] text-[#FAF8F5] text-xs font-medium cursor-pointer"
+                >
+                  <span>关闭镜像并立即重试</span>
+                </button>
+              )}
             </div>
           )}
 

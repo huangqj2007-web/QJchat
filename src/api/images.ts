@@ -1,4 +1,4 @@
-import { ApiError, apiFetch, apiRawFetch, buildApiUrl, normalizeBaseUrl } from './client';
+import { ApiError, apiFetch, apiRawFetch, appFetch, buildApiUrl, normalizeBaseUrl } from './client';
 import type { GeneratedImage } from './types';
 
 interface RawImageItem {
@@ -134,7 +134,7 @@ export async function imageUrlToDataUrl(
   if (isProtectedBackendImageUrl(src, baseUrl)) {
     return fetchAuthenticatedImageAsDataUrl(src, baseUrl, token || '');
   }
-  const res = await fetch(resolveBackendImageUrl(src, baseUrl));
+  const res = await appFetch(resolveBackendImageUrl(src, baseUrl));
   if (!res.ok) throw new Error('无法读取该图片');
   const blob = await res.blob();
   return blobToDataUrl(blob);

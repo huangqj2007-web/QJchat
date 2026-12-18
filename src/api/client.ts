@@ -1,3 +1,26 @@
+import { isTauriRuntime } from '../utils/tauri';
+
+type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+let cachedTauriFetch: FetchLike | null = null;
+
+/**
+ * Unified runtime fetch:
+ * - In Tauri (Windows desktop / Android), uses `@tauri-apps/plugin-http` native fetch
+ *   so requests are issued from Rust without `Origin: http://tauri.localhost`
+ *   (avoiding Open WebUI 0.14.2 CSRF `Invalid request origin.` & WebView CORS blocks).
+ * - In regular browsers, delegates directly to `window.fetch` with zero overhead.
+ */
+export async function appFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (isTauriRuntime()) {
+    if (!cachedTauriFetch) {
+      const mod = await import('@tauri-apps/plugin-http');
+      cachedTauriFetch = mod.fetch as unknown as FetchLike;
+    }
+    return cachedTauriFetch(input, init);
+  }
+  return window.fetch(input, init);
+}
+
 export class ApiError extends Error {
   status: number;
   detail?: string;
@@ -71,7 +94,7 @@ async function tryRefreshCookieSession(baseUrl: string): Promise<boolean> {
   if (inFlightRefresh) return inFlightRefresh;
   inFlightRefresh = (async () => {
     try {
-      const res = await fetch(buildApiUrl(baseUrl, '/api/v1/auths/sessions/refresh'), {
+      const res = await appFetch(buildApiUrl(baseUrl, '/api/v1/auths/sessions/refresh'), {
         method: 'POST',
         credentials: 'include',
       });
@@ -103,7 +126,7 @@ export async function apiRawFetch(
   }
 
   const doFetch = async () =>
-    fetch(buildApiUrl(baseUrl, path), {
+    appFetch(buildApiUrl(baseUrl, path), {
       credentials: 'include',
       ...rest,
       headers: finalHeaders,
@@ -122,6 +145,7 @@ export async function apiRawFetch(
 
   const isAuthEndpoint =
     path.includes('/auths/signin') ||
+    path.includes('/auths/signup') ||
     path.includes('/auths/sessions/refresh') ||
     path.includes('/auths/signout');
 
@@ -144,7 +168,7 @@ export async function apiFetch<T>(
 
   if (!response.ok) {
     const detail = await parseErrorMessage(response);
-    if (response.status === 401 && !path.includes('/auths/signin')) {
+    if (response.status === 401 && !path.includes('/auths/signin') && !path.includes('/auths/signup')) {
       throw new ApiError('登录状态已过期，请刷新页面或重新登录后重试', 401, detail);
     }
     throw new ApiError(detail, response.status, detail);
@@ -167,7 +191,7 @@ export async function pingBackend(
 ): Promise<{ ok: boolean; status: number; version?: string; latencyMs: number }> {
   const started = performance.now();
   try {
-    const res = await fetch(buildApiUrl(baseUrl, '/api/version'), {
+    const res = await appFetch(buildApiUrl(baseUrl, '/api/version'), {
       method: 'GET',
       credentials: 'include',
     });

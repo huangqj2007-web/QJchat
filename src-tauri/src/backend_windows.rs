@@ -36,6 +36,10 @@ fn config_file_path(app: &AppHandle) -> Option<PathBuf> {
         .map(|d| d.join("backend-config.json"))
 }
 
+pub fn has_saved_config(app: &AppHandle) -> bool {
+    config_file_path(app).map(|p| p.exists()).unwrap_or(false)
+}
+
 pub fn load_saved_config(app: &AppHandle) -> BackendConfig {
     if let Some(path) = config_file_path(app) {
         if let Ok(raw) = fs::read_to_string(&path) {
@@ -283,10 +287,8 @@ impl BackendManager {
         .env("ENABLE_VERSION_UPDATE_CHECK", "False")
         .env("SCARF_NO_ANALYTICS", "True")
         .env("DO_NOT_TRACK", "True")
-        .env(
-            "CORS_ALLOW_ORIGIN",
-            "http://tauri.localhost;https://tauri.localhost;http://127.0.0.1:5173",
-        )
+        .env("WEBUI_URL", &url)
+        .env("CORS_ALLOW_ORIGIN", "*")
         .env("PYTHONIOENCODING", "utf-8")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
