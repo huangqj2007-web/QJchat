@@ -209,8 +209,27 @@ fn setup_windows_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+fn ensure_loopback_no_proxy() {
+    for key in ["NO_PROXY", "no_proxy"] {
+        let current = std::env::var(key).unwrap_or_default();
+        let mut parts: Vec<String> = current
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        for host in ["127.0.0.1", "localhost", "::1"] {
+            if !parts.iter().any(|p| p.eq_ignore_ascii_case(host)) {
+                parts.push(host.to_string());
+            }
+        }
+        std::env::set_var(key, parts.join(","));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    ensure_loopback_no_proxy();
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -253,6 +272,12 @@ pub fn run() {
                     }
                 }
                 Ok(())
+            })
+            .on_window_event(|window, event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
             })
             .build(tauri::generate_context!())
             .expect("error while building QJchat");

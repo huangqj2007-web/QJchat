@@ -139,7 +139,12 @@ export async function apiRawFetch(
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
     }
-    const msg = err instanceof Error ? err.message : '网络异常';
+    const msg =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string' && err.trim()
+          ? err.trim()
+          : '网络异常';
     throw new ApiError(`无法连接到后端服务，请检查地址或服务状态（${msg}）`, 0);
   }
 
