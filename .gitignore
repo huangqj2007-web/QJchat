@@ -1,8 +1,9 @@
 # Dependencies
 node_modules/
 
-# Build output & TypeScript incremental cache
+# Build output, wrangler cache & TypeScript incremental cache
 dist/
+.wrangler/
 *.tsbuildinfo
 
 # Tauri generated artifacts & sidecar binaries

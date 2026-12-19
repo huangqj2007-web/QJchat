@@ -1,0 +1,13 @@
+{
+  "name": "qjchat-offline-gateway",
+  "main": "worker.js",
+  "compatibility_date": "2026-01-01",
+  "keep_vars": true,
+  "d1_databases": [
+    {
+      "binding": "OFFLINE_DB",
+      "database_name": "qjchat-offline-db",
+      "database_id": "<YOUR_D1_DATABASE_ID>"
+    }
+  ]
+}

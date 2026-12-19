@@ -30,18 +30,29 @@
 ## 目录结构
 
 ```text
-├── public/                 # PWA manifest 等静态资源
+├── cloudflare-worker/      # Cloudflare Workers 静态托管入口代理与配对解析器
+├── docs/
+│   ├── ARCHITECTURE_AND_DEVLOG.md  # 多端生态架构、Open WebUI 统一记忆/离线同步方案与开发记录
+│   └── offline-gateway/            # 脱敏版独立云端离线容灾网关（Worker + D1 建表 + 部署指南）
+├── public/                 # PWA manifest、应用图标等静态资源
 ├── src/
-│   ├── api/                # 统一后端请求封装与 TypeScript 接口（鉴权、会话、流式、文件、项目、记忆、音频、生图、管理配置、云同步）
+│   ├── api/                # 统一后端请求封装与 TypeScript 接口（鉴权、静默重登、会话、流式、文件、项目、记忆、音频、生图、管理配置、云同步）
 │   ├── components/         # UI 组件（Sidebar、TopBar、Composer、MessageItem、CanvasPanel、SideChatPanel、StudySourcesPane、StudyNotesPanel、SummaryPopover、ProjectHomeView、LibraryView、SettingsModal、AdminSettingsPanels 等）
 │   ├── utils/              # 工具函数（剪贴板双 MIME、对话导出、Markdown 选区映射、语音、本地存储、工具注册表、格式化）
-│   ├── App.tsx             # 应用主状态与布局编排
-│   ├── index.css           # Tailwind CSS v4 入口与米白色排版/高亮样式
+│   ├── App.tsx             # 应用主状态、移动端手势与布局编排
+│   ├── index.css           # Tailwind CSS v4 入口、移动端安全区与米白色排版/高亮样式
 │   └── main.tsx            # 应用挂载入口
+├── src-tauri/              # Tauri v2 桌面端（Windows）与移动端（Android）原生工程
 ├── index.html
 ├── package.json
 └── vite.config.ts          # 开发代理（/api、/openai -> 127.0.0.1:8080）与生产分包配置
 ```
+
+## 架构方案与开发记录
+
+完整的多端部署架构、Open WebUI 统一记忆与云端离线回流同步方案，以及 Tauri 跨端开发记录，详见：
+- [架构方案与开发记录 (`docs/ARCHITECTURE_AND_DEVLOG.md`)](docs/ARCHITECTURE_AND_DEVLOG.md)
+- [独立云端离线容灾网关部署指南 (`docs/offline-gateway/SETUP.md`)](docs/offline-gateway/SETUP.md)
 
 ## 快速开始
 
