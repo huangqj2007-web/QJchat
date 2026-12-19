@@ -584,7 +584,7 @@ export const CanvasPanel: React.FC<CanvasPanelProps> = ({
   return (
     <aside
       aria-label="分屏画布"
-      className="fixed inset-0 z-50 md:static md:z-auto md:w-[48%] lg:w-[48%] md:min-w-[420px] md:max-w-[780px] h-full bg-[#FAF8F5] border-l border-[#E6E0D6] flex flex-col shrink-0"
+      className="fixed inset-0 z-50 qj-mobile-safe-overlay md:static md:z-auto md:w-[48%] lg:w-[48%] md:min-w-[420px] md:max-w-[780px] h-full bg-[#FAF8F5] border-l border-[#E6E0D6] flex flex-col shrink-0"
     >
       {/* Header — keep title fully visible without truncating to "写.." */}
       <div className="h-14 px-3 sm:px-4 bg-[#F4F1EB] border-b border-[#E6E0D6] flex items-center justify-between gap-2 shrink-0 min-w-0">

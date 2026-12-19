@@ -24,6 +24,7 @@ import {
   listProjects,
   moveChatToProject,
   pollFileProcessing,
+  registerSilentReloginHandler,
   renameChat,
   saveSyncedPreferences,
   setProjectExpanded,
@@ -434,6 +435,60 @@ export const App: React.FC = () => {
   const autoFollowRef = useRef<boolean>(true);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
 
+  // Mobile left-to-right swipe on the main view to slide open the history sidebar
+  const mainSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  const handleMainTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLDivElement>) => {
+      if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+      if (
+        mobileSidebarOpen ||
+        rightPane !== 'none' ||
+        settingsOpen ||
+        searchOpen ||
+        toolsManagerOpen ||
+        Boolean(previewFile) ||
+        e.touches.length !== 1
+      ) {
+        mainSwipeRef.current = null;
+        return;
+      }
+      // Do not hijack horizontal swipes inside code blocks, tables, inputs, or scrollable strips
+      let node = e.target as HTMLElement | null;
+      while (node && node !== e.currentTarget) {
+        const tag = node.tagName;
+        if (tag === 'PRE' || tag === 'TABLE' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+          mainSwipeRef.current = null;
+          return;
+        }
+        if (node.scrollWidth > node.clientWidth + 4) {
+          const ox = window.getComputedStyle(node).overflowX;
+          if (ox === 'auto' || ox === 'scroll') {
+            mainSwipeRef.current = null;
+            return;
+          }
+        }
+        node = node.parentElement;
+      }
+      const t = e.touches[0];
+      mainSwipeRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+    },
+    [mobileSidebarOpen, rightPane, settingsOpen, searchOpen, toolsManagerOpen, previewFile],
+  );
+
+  const handleMainTouchEnd = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    const start = mainSwipeRef.current;
+    mainSwipeRef.current = null;
+    if (!start || e.changedTouches.length !== 1) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    const dt = Date.now() - start.time;
+    if (dt < 650 && dx >= 64 && dx > Math.abs(dy) * 1.6 && Math.abs(dy) < 90) {
+      setMobileSidebarOpen(true);
+    }
+  }, []);
+
   const updateTtsPrefs = useCallback((next: TtsPreferences) => {
     setTtsPrefs(next);
     saveTtsPrefs(next);
@@ -752,6 +807,68 @@ export const App: React.FC = () => {
       void refreshMemories();
     }
   }, [session, checkingSession, refreshModels, refreshChats, refreshProjects, refreshMemories]);
+
+  // Register silent credential re-login so online <-> offline transitions on mobile never get stuck on 401
+  useEffect(() => {
+    registerSilentReloginHandler(async (targetBaseUrl) => {
+      const saved = loadSavedCredentials(targetBaseUrl);
+      if (!saved) return null;
+      try {
+        const refreshed = await signInWithPassword(targetBaseUrl, saved.email, saved.password);
+        setSession(refreshed);
+        saveSession(refreshed);
+        return refreshed.token || null;
+      } catch {
+        return null;
+      }
+    });
+    return () => {
+      registerSilentReloginHandler(null);
+    };
+  }, []);
+
+  // Auto-refresh models, chats, and memories whenever backend flips between openwebui <-> cloud-fallback
+  const prevGatewayModeRef = useRef(gatewayState.mode);
+  useEffect(() => {
+    const prevMode = prevGatewayModeRef.current;
+    prevGatewayModeRef.current = gatewayState.mode;
+    if (prevMode === gatewayState.mode || !session || checkingSession) return;
+    void refreshModels();
+    void refreshChats();
+    void refreshMemories();
+    if (gatewayState.mode === 'openwebui') {
+      void refreshProjects();
+      showToast('本地电脑已恢复在线，已切回本地 Open WebUI');
+    } else {
+      showToast('已自动切换至云端离线模式');
+    }
+  }, [
+    gatewayState.mode,
+    session,
+    checkingSession,
+    refreshModels,
+    refreshChats,
+    refreshMemories,
+    refreshProjects,
+    showToast,
+  ]);
+
+  // Re-check backend mode & session when returning to foreground on mobile
+  const lastForegroundCheckRef = useRef<number>(Date.now());
+  useEffect(() => {
+    if (!session || checkingSession) return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastForegroundCheckRef.current < 30_000) return;
+      lastForegroundCheckRef.current = now;
+      void verifySession(baseUrl, session.token, session.mode).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [baseUrl, session, checkingSession]);
 
   // Pull cloud preferences under user.settings.ui.qjchat when session is ready
   useEffect(() => {
@@ -2886,7 +3003,11 @@ export const App: React.FC = () => {
       />
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 h-full flex flex-col bg-[#FAF8F5]">
+      <div
+        className="flex-1 min-w-0 h-full flex flex-col bg-[#FAF8F5]"
+        onTouchStart={handleMainTouchStart}
+        onTouchEnd={handleMainTouchEnd}
+      >
         <TopBar
           sidebarOpen={sidebarOpen}
           models={models}
@@ -2953,9 +3074,12 @@ export const App: React.FC = () => {
         />
 
         {gatewayState.mode === 'cloud-fallback' && (
-          <div className="px-4 py-1.5 bg-[#F6EFE2] border-b border-[#E5D7BC] text-[#6B5434] text-xs flex items-center justify-center gap-2 shrink-0">
+          <div className="px-3 sm:px-4 py-1.5 bg-[#F6EFE2] border-b border-[#E5D7BC] text-[#6B5434] text-[11px] sm:text-xs flex items-center justify-center gap-1.5 sm:gap-2 shrink-0 text-center leading-snug">
             <Cloud className="w-3.5 h-3.5 shrink-0 text-[#9A7440]" />
-            <span>
+            <span className="sm:hidden">
+              电脑离线 · 已切至云端直连模式（开机自动同步）
+            </span>
+            <span className="hidden sm:inline">
               本地电脑离线 · 已自动切至云端直连模式（已加载最近记忆快照，新对话将在电脑开机后自动同步）
             </span>
           </div>

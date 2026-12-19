@@ -308,6 +308,28 @@ export async function parseErrorMessage(response: Response): Promise<string> {
 }
 
 let inFlightRefresh: Promise<boolean> | null = null;
+type SilentReloginHandler = (baseUrl: string) => Promise<string | null>;
+let silentReloginHandler: SilentReloginHandler | null = null;
+let inFlightSilentRelogin: Promise<string | null> | null = null;
+
+export function registerSilentReloginHandler(handler: SilentReloginHandler | null): void {
+  silentReloginHandler = handler;
+}
+
+async function trySilentRelogin(baseUrl: string): Promise<string | null> {
+  if (!silentReloginHandler) return null;
+  if (inFlightSilentRelogin) return inFlightSilentRelogin;
+  inFlightSilentRelogin = (async () => {
+    try {
+      return await silentReloginHandler(baseUrl);
+    } catch {
+      return null;
+    } finally {
+      inFlightSilentRelogin = null;
+    }
+  })();
+  return inFlightSilentRelogin;
+}
 
 async function tryRefreshCookieSession(baseUrl: string): Promise<boolean> {
   if (inFlightRefresh) return inFlightRefresh;
@@ -330,7 +352,7 @@ async function tryRefreshCookieSession(baseUrl: string): Promise<boolean> {
 /**
  * Unified raw fetch entry point used by ALL backend requests (JSON, SSE streams, audio blobs, images).
  * Always passes `credentials: 'include'` and optional Bearer token, and performs one silent
- * session refresh retry on HTTP 401 before returning.
+ * session refresh (or saved-credential re-login during online/offline transitions) on HTTP 401.
  */
 export async function apiRawFetch(
   baseUrl: string,
@@ -374,9 +396,22 @@ export async function apiRawFetch(
     path.includes('/auths/signout');
 
   if (response.status === 401 && !skipAuthRefresh && !isAuthEndpoint && !rest.signal?.aborted) {
-    const refreshed = await tryRefreshCookieSession(baseUrl);
-    if (refreshed) {
-      response = await doFetch();
+    const isCloudFallback =
+      (response.headers.get('x-qjchat-mode') || '').trim().toLowerCase() === 'cloud-fallback';
+    let retried = false;
+    if (!isCloudFallback) {
+      const refreshed = await tryRefreshCookieSession(baseUrl);
+      if (refreshed) {
+        response = await doFetch();
+        retried = true;
+      }
+    }
+    if ((!retried || response.status === 401) && silentReloginHandler && !rest.signal?.aborted) {
+      const freshToken = await trySilentRelogin(baseUrl);
+      if (freshToken) {
+        finalHeaders.set('Authorization', `Bearer ${freshToken}`);
+        response = await doFetch();
+      }
     }
   }
 

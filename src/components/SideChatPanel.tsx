@@ -173,7 +173,7 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
       className="fixed inset-0 z-50 md:static md:z-auto md:w-[44%] lg:w-[44%] md:min-w-[380px] md:max-w-[680px] h-full bg-[#FAF8F5] border-l border-[#E6E0D6] flex flex-col shrink-0"
     >
       {/* Header */}
-      <div className="px-3 sm:px-4 py-2.5 bg-[#F4F1EB] border-b border-[#E6E0D6] space-y-2 shrink-0">
+      <div className="px-3 sm:px-4 pb-2.5 qj-mobile-safe-top-bar bg-[#F4F1EB] border-b border-[#E6E0D6] space-y-2 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <GitBranch className="w-4 h-4 text-[#2D2A26] shrink-0" />
@@ -299,7 +299,7 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
       </div>
 
       {/* Compact Composer */}
-      <div className="p-3 border-t border-[#E6E0D6] bg-[#FAF8F5] shrink-0">
+      <div className="px-3 pt-3 qj-mobile-safe-bottom-bar border-t border-[#E6E0D6] bg-[#FAF8F5] shrink-0">
         <div className="flex items-end gap-2 bg-[#FFFFFF] border border-[#E6E0D6] focus-within:border-[#2D2A26]/50 rounded-2xl px-3 py-2">
           <textarea
             rows={1}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Brain,
@@ -665,6 +665,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </div>
   );
 
+  const drawerTouchRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  const handleDrawerTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    drawerTouchRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+  };
+
+  const handleDrawerTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = drawerTouchRef.current;
+    drawerTouchRef.current = null;
+    if (!start || e.changedTouches.length !== 1) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    const dt = Date.now() - start.time;
+    if (dt < 600 && dx <= -56 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      onCloseMobile();
+    }
+  };
+
   return (
     <>
       {/* Desktop collapsible sidebar */}
@@ -678,7 +699,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Mobile slide-over drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 md:hidden flex">
+        <div
+          className="fixed inset-0 z-40 md:hidden flex"
+          onTouchStart={handleDrawerTouchStart}
+          onTouchEnd={handleDrawerTouchEnd}
+        >
           <div
             className="fixed inset-0 bg-[#24221F]/30 backdrop-blur-[1px]"
             onClick={onCloseMobile}

@@ -52,7 +52,7 @@ export const StudyNotesPanel: React.FC<StudyNotesPanelProps> = ({
       className={
         embedded
           ? 'flex-1 min-h-0 flex flex-col bg-[#FAF8F5]'
-          : 'fixed inset-0 z-50 md:static md:z-auto md:w-[42%] lg:w-[44%] md:min-w-[360px] md:max-w-[660px] h-full bg-[#FAF8F5] border-l border-[#E6E0D6] flex flex-col shrink-0'
+          : 'fixed inset-0 z-50 qj-mobile-safe-overlay md:static md:z-auto md:w-[42%] lg:w-[44%] md:min-w-[360px] md:max-w-[660px] h-full bg-[#FAF8F5] border-l border-[#E6E0D6] flex flex-col shrink-0'
       }
     >
       <div className="h-14 px-3 sm:px-4 bg-[#F4F1EB] border-b border-[#E6E0D6] flex items-center justify-between gap-2 shrink-0">
