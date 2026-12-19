@@ -3,6 +3,51 @@ import { isTauriRuntime } from '../utils/tauri';
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 let cachedTauriFetch: FetchLike | null = null;
 
+export type BackendGatewayMode = 'openwebui' | 'cloud-fallback';
+
+export interface BackendGatewayState {
+  mode: BackendGatewayMode;
+  pendingSyncCount: number;
+}
+
+type GatewayListener = (state: BackendGatewayState) => void;
+const gatewayListeners = new Set<GatewayListener>();
+let currentGatewayState: BackendGatewayState = { mode: 'openwebui', pendingSyncCount: 0 };
+
+export function getBackendGatewayState(): BackendGatewayState {
+  return currentGatewayState;
+}
+
+export function subscribeBackendGatewayState(listener: GatewayListener): () => void {
+  gatewayListeners.add(listener);
+  listener(currentGatewayState);
+  return () => {
+    gatewayListeners.delete(listener);
+  };
+}
+
+function notifyGatewayHeaders(headers: Headers): void {
+  const modeHeader = (headers.get('x-qjchat-mode') || '').trim().toLowerCase();
+  const pendingHeader = Number(headers.get('x-qjchat-pending-sync') || '0');
+  if (!modeHeader) return;
+  const nextMode: BackendGatewayMode =
+    modeHeader === 'cloud-fallback' ? 'cloud-fallback' : 'openwebui';
+  const nextPending = Number.isFinite(pendingHeader) && pendingHeader > 0 ? pendingHeader : 0;
+  if (
+    nextMode !== currentGatewayState.mode ||
+    nextPending !== currentGatewayState.pendingSyncCount
+  ) {
+    currentGatewayState = { mode: nextMode, pendingSyncCount: nextPending };
+    for (const fn of gatewayListeners) {
+      try {
+        fn(currentGatewayState);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+}
+
 const TAURI_COOKIE_JAR_KEY = 'qjchat_tauri_cookies_v1';
 
 type TauriCookieJar = Record<string, Record<string, string>>;
@@ -122,48 +167,69 @@ export function clearTauriCookiesForBaseUrl(baseUrl: string): void {
  */
 export async function appFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   if (isTauriRuntime()) {
-    if (!cachedTauriFetch) {
-      const mod = await import('@tauri-apps/plugin-http');
-      cachedTauriFetch = mod.fetch as unknown as FetchLike;
-    }
     const headers = new Headers(init?.headers);
     let targetOrigin = '';
+    let urlStr = '';
     let isTokenAuthRequest = false;
     try {
-      const urlStr =
+      urlStr =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       const parsedUrl = new URL(urlStr);
       targetOrigin = parsedUrl.origin;
       isTokenAuthRequest =
-        parsedUrl.pathname === '/api/v1/auths/signin' ||
-        parsedUrl.pathname === '/api/v1/auths/signup';
-      if (isTokenAuthRequest) {
-        // Request Open WebUI 0.14.2 non-browser JWT token in response body instead of short-lived browser cookie
-        headers.delete('Origin');
-        headers.delete('Referer');
-        headers.delete('Cookie');
-        headers.set('User-Agent', 'QJchat-Client/1.0');
-      } else if (targetOrigin && targetOrigin !== 'null') {
-        if (!headers.has('Origin')) {
-          headers.set('Origin', targetOrigin);
-        }
-        if (!headers.has('Referer')) {
-          headers.set('Referer', `${targetOrigin}/`);
-        }
-        if (!headers.has('Cookie')) {
-          const originCookies = loadTauriCookieJar()[targetOrigin];
-          if (originCookies) {
-            const cookieHeader = Object.entries(originCookies)
-              .map(([k, v]) => `${k}=${v}`)
-              .join('; ');
-            if (cookieHeader) {
-              headers.set('Cookie', cookieHeader);
-            }
+        (parsedUrl.pathname === '/api/v1/auths/signin' ||
+          parsedUrl.pathname === '/api/v1/auths/signup') &&
+        (init?.method || 'GET').toUpperCase() === 'POST';
+    } catch {
+      // ignore invalid/relative URLs
+    }
+
+    // Use native Rust reqwest command for signin/signup so zero `Origin` header is sent
+    // (bypassing `@tauri-apps/plugin-http` auto-injecting `Origin: http://tauri.localhost`).
+    if (isTokenAuthRequest && urlStr) {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const bodyStr = typeof init?.body === 'string' ? init.body : '';
+        const nativeRes = await invoke<{ status: number; body: string }>('native_auth_post', {
+          url: urlStr,
+          body: bodyStr,
+        });
+        return new Response(nativeRes.body, {
+          status: nativeRes.status,
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        });
+      } catch {
+        // Fall through to plugin-http if running an older binary without native_auth_post
+      }
+    }
+
+    if (!cachedTauriFetch) {
+      const mod = await import('@tauri-apps/plugin-http');
+      cachedTauriFetch = mod.fetch as unknown as FetchLike;
+    }
+    if (isTokenAuthRequest) {
+      headers.delete('Origin');
+      headers.delete('Referer');
+      headers.delete('Cookie');
+      headers.set('User-Agent', 'QJchat-Client/1.0');
+    } else if (targetOrigin && targetOrigin !== 'null') {
+      if (!headers.has('Origin')) {
+        headers.set('Origin', targetOrigin);
+      }
+      if (!headers.has('Referer')) {
+        headers.set('Referer', `${targetOrigin}/`);
+      }
+      if (!headers.has('Cookie')) {
+        const originCookies = loadTauriCookieJar()[targetOrigin];
+        if (originCookies) {
+          const cookieHeader = Object.entries(originCookies)
+            .map(([k, v]) => `${k}=${v}`)
+            .join('; ');
+          if (cookieHeader) {
+            headers.set('Cookie', cookieHeader);
           }
         }
       }
-    } catch {
-      // ignore invalid/relative URLs
     }
     const response = await cachedTauriFetch(input, { ...init, headers });
     if (!isTokenAuthRequest && targetOrigin && targetOrigin !== 'null') {
@@ -314,7 +380,23 @@ export async function apiRawFetch(
     }
   }
 
+  notifyGatewayHeaders(response.headers);
   return response;
+}
+
+export async function syncOfflineChatsToOpenWebUI(
+  baseUrl: string,
+  token: string,
+): Promise<{ synced: number; failed: number; remaining: number }> {
+  return apiFetch<{ synced: number; failed: number; remaining: number }>(
+    baseUrl,
+    '/api/offline/sync',
+    {
+      method: 'POST',
+      token,
+      skipAuthRefresh: true,
+    },
+  );
 }
 
 export async function apiFetch<T>(

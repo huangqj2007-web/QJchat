@@ -3,6 +3,7 @@ import { DEFAULT_TOOLS, type ToolDefinition } from './tools';
 
 const KEYS = {
   session: 'qjchat_session_v1',
+  savedCreds: 'qjchat_saved_creds_v1',
   baseUrl: 'qjchat_base_url_v1',
   customInstructions: 'qjchat_custom_instructions_v1',
   selectedModel: 'qjchat_selected_model_v1',
@@ -61,6 +62,67 @@ export function saveSession(session: AuthSession | null): void {
     }
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+export interface SavedLoginCredentials {
+  baseUrl: string;
+  email: string;
+  password: string;
+  savedAt: number;
+}
+
+export function loadSavedCredentials(expectedBaseUrl?: string): SavedLoginCredentials | null {
+  try {
+    const raw = localStorage.getItem(KEYS.savedCreds);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedLoginCredentials>;
+    if (
+      !parsed ||
+      typeof parsed.email !== 'string' ||
+      !parsed.email.trim() ||
+      typeof parsed.password !== 'string' ||
+      !parsed.password
+    ) {
+      return null;
+    }
+    const storedUrl = typeof parsed.baseUrl === 'string' ? parsed.baseUrl.trim().replace(/\/+$/, '') : '';
+    if (expectedBaseUrl !== undefined) {
+      const normExpected = expectedBaseUrl.trim().replace(/\/+$/, '');
+      if (storedUrl !== normExpected) return null;
+    }
+    return {
+      baseUrl: storedUrl,
+      email: parsed.email.trim(),
+      password: parsed.password,
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveSavedCredentials(creds: Omit<SavedLoginCredentials, 'savedAt'>): void {
+  try {
+    localStorage.setItem(
+      KEYS.savedCreds,
+      JSON.stringify({
+        baseUrl: creds.baseUrl.trim().replace(/\/+$/, ''),
+        email: creds.email.trim(),
+        password: creds.password,
+        savedAt: Date.now(),
+      }),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearSavedCredentials(): void {
+  try {
+    localStorage.removeItem(KEYS.savedCreds);
+  } catch {
+    // Ignore
   }
 }
 

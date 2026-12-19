@@ -19,6 +19,11 @@ import {
   type ServerConfig,
 } from '../api';
 import { decodePairingCode, savePairResolver } from '../utils/pairing';
+import {
+  clearSavedCredentials,
+  loadSavedCredentials,
+  saveSavedCredentials,
+} from '../utils/storage';
 import { isTauriRuntime } from '../utils/tauri';
 
 interface LoginViewProps {
@@ -30,12 +35,14 @@ type AuthTab = 'password' | 'signup' | 'apiKey';
 
 export const LoginView: React.FC<LoginViewProps> = ({ initialBaseUrl, onSuccess }) => {
   const inTauri = isTauriRuntime();
+  const existingCreds = loadSavedCredentials(initialBaseUrl);
   const [authTab, setAuthTab] = useState<AuthTab>('password');
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(existingCreds?.email || '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [rememberAutoLogin, setRememberAutoLogin] = useState<boolean>(inTauri || Boolean(existingCreds));
   const [baseUrl, setBaseUrl] = useState(initialBaseUrl);
   const [showAdvanced, setShowAdvanced] = useState(Boolean(initialBaseUrl) || inTauri);
   const [showPairInput, setShowPairInput] = useState(false);
@@ -118,6 +125,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ initialBaseUrl, onSuccess 
           return;
         }
         session = await signup(normalizedUrl, name, email, password);
+        if (rememberAutoLogin) {
+          saveSavedCredentials({ baseUrl: normalizedUrl, email, password });
+        } else {
+          clearSavedCredentials();
+        }
       } else if (authTab === 'password') {
         if (!email.trim() || !password) {
           setError('请输入邮箱和密码。');
@@ -125,6 +137,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ initialBaseUrl, onSuccess 
           return;
         }
         session = await signInWithPassword(normalizedUrl, email, password);
+        if (rememberAutoLogin) {
+          saveSavedCredentials({ baseUrl: normalizedUrl, email, password });
+        } else {
+          clearSavedCredentials();
+        }
       } else {
         if (!apiKey.trim()) {
           setError('请输入 Open WebUI API Key。');
@@ -132,6 +149,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ initialBaseUrl, onSuccess 
           return;
         }
         session = await verifySession(normalizedUrl, apiKey, 'apiKey');
+        clearSavedCredentials();
       }
       onSuccess(session, normalizedUrl);
     } catch (err) {
@@ -264,6 +282,17 @@ export const LoginView: React.FC<LoginViewProps> = ({ initialBaseUrl, onSuccess 
                     />
                   </div>
                 )}
+
+                <label className="flex items-center gap-2 pt-0.5 text-xs text-[#6E6961] select-none cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rememberAutoLogin}
+                    onChange={(e) => setRememberAutoLogin(e.target.checked)}
+                    disabled={loading}
+                    className="w-3.5 h-3.5 rounded border-[#D4CEC3] accent-[#24221F] cursor-pointer"
+                  />
+                  <span>自动保持登录（凭证过期或切换云端模式时自动重登）</span>
+                </label>
               </>
             ) : (
               <div>

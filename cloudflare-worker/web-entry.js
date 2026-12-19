@@ -55,7 +55,7 @@ async function proxyToOpenWebUI(request, env) {
   }
 
   if (isTokenAuthRequest) {
-    // Request Open WebUI 0.14.2 non-browser JWT token in response body instead of short-lived browser refresh cookie
+    // Request Open WebUI 0.14.2 non-browser JWT token in response body instead of short-lived browser cookie
     headers.set('User-Agent', 'QJchat-Client/1.0');
   } else {
     headers.set('Origin', upstreamOrigin);

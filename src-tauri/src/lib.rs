@@ -19,6 +19,37 @@ use tauri::{
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct NativeAuthResponse {
+    pub status: u16,
+    pub body: String,
+}
+
+/// Issues a clean non-browser JSON POST (no Origin/Referer/Cookie headers) so Open WebUI 0.14.2+
+/// returns a long-lived JWT in the response body instead of rejecting `Origin: http://tauri.localhost`.
+#[tauri::command]
+async fn native_auth_post(url: String, body: String) -> Result<NativeAuthResponse, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败：{}", e))?;
+
+    let resp = client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .header("User-Agent", "QJchat-Client/1.0")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("网络请求失败：{}", e))?;
+
+    let status = resp.status().as_u16();
+    let text = resp.text().await.unwrap_or_default();
+    Ok(NativeAuthResponse { status, body: text })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InstallPrefs {
     #[serde(default)]
     pub auto_setup_local: bool,
@@ -367,6 +398,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![
+            native_auth_post,
             get_install_prefs,
             get_backend_status,
             setup_and_start_backend,

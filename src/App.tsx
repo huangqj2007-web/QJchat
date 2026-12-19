@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Brain, Briefcase, Ghost, Loader2, X } from 'lucide-react';
+import { BookOpen, Brain, Briefcase, Cloud, Ghost, Loader2, X } from 'lucide-react';
 import {
   ApiError,
   createChat,
@@ -27,14 +27,18 @@ import {
   renameChat,
   saveSyncedPreferences,
   setProjectExpanded,
+  signInWithPassword,
   signOut,
   streamChatCompletion,
+  subscribeBackendGatewayState,
+  syncOfflineChatsToOpenWebUI,
   togglePinChat,
   updateChat,
   updateProject,
   uploadFileToBackend,
   verifySession,
   type AuthSession,
+  type BackendGatewayState,
   type BackendProfile,
   type ChatMessage,
   type ChatSummary,
@@ -74,6 +78,7 @@ import { TopBar } from './components/TopBar';
 import { exportChatAsMarkdown, exportChatAsWordDoc } from './utils/exportChat';
 import { deriveChatTitle, estimateTokens, readFileAsDataUrl, uid } from './utils/format';
 import {
+  clearSavedCredentials,
   loadActiveProfileId,
   loadAllReasoningEfforts,
   loadAppZoom,
@@ -84,6 +89,7 @@ import {
   loadHideCustomAssistants,
   loadMemoryEnabled,
   loadModelReasoningEffort,
+  loadSavedCredentials,
   loadSelectedModel,
   loadSession,
   loadShowCodeWhileGenerating,
@@ -197,10 +203,21 @@ function buildComposedSystemPrompt(params: {
 export const App: React.FC = () => {
   const [baseUrl, setBaseUrl] = useState<string>(() => loadBaseUrl());
   const [session, setSession] = useState<AuthSession | null>(() => loadSession());
-  const [checkingSession, setCheckingSession] = useState<boolean>(() => Boolean(loadSession()));
+  const [checkingSession, setCheckingSession] = useState<boolean>(() =>
+    Boolean(loadSession() || loadSavedCredentials(loadBaseUrl())),
+  );
+  const [gatewayState, setGatewayState] = useState<BackendGatewayState>({
+    mode: 'openwebui',
+    pendingSyncCount: 0,
+  });
+  const offlineSyncRunningRef = useRef(false);
   // Default to true (pure client mode) so first launch jumps straight to LoginView without flicker.
   // Only opens DesktopOnboarding when user explicitly checked "自动配置本地 Open WebUI 服务器" in the installer.
   const [desktopOnboarded, setDesktopOnboarded] = useState<boolean>(true);
+
+  useEffect(() => {
+    return subscribeBackendGatewayState(setGatewayState);
+  }, []);
 
   useEffect(() => {
     if (!isTauriDesktop()) return;
@@ -429,6 +446,32 @@ export const App: React.FC = () => {
     }, 2600);
   }, []);
 
+  useEffect(() => {
+    if (
+      gatewayState.mode !== 'openwebui' ||
+      gatewayState.pendingSyncCount <= 0 ||
+      !session?.token ||
+      !baseUrl ||
+      offlineSyncRunningRef.current
+    ) {
+      return;
+    }
+    offlineSyncRunningRef.current = true;
+    syncOfflineChatsToOpenWebUI(baseUrl, session.token)
+      .then((res) => {
+        if (res.synced > 0) {
+          void listChats(baseUrl, session.token)
+            .then((fresh) => setChats(fresh))
+            .catch(() => {});
+          showToast(`已将 ${res.synced} 条云端离线对话自动同步回本地 Open WebUI`);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        offlineSyncRunningRef.current = false;
+      });
+  }, [gatewayState.mode, gatewayState.pendingSyncCount, session?.token, baseUrl, showToast]);
+
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth', force = false) => {
     if (!force && !autoFollowRef.current) return;
     if (force) {
@@ -525,23 +568,50 @@ export const App: React.FC = () => {
     };
   }, [updateAppZoom]);
 
-  // Verify saved session on startup
+  // Verify saved session on startup, and silently auto-relogin if expired or missing
   useEffect(() => {
-    if (!session) {
+    const savedCreds = loadSavedCredentials(baseUrl);
+    if (!session && !savedCreds) {
       setCheckingSession(false);
       return;
     }
     let cancelled = false;
     (async () => {
       try {
-        const verified = await verifySession(baseUrl, session.token, session.mode);
-        if (!cancelled) {
-          setSession(verified);
-          saveSession(verified);
+        if (session) {
+          const verified = await verifySession(baseUrl, session.token, session.mode);
+          if (!cancelled) {
+            setSession(verified);
+            saveSession(verified);
+          }
+          return;
+        }
+        if (savedCreds) {
+          const autoSession = await signInWithPassword(baseUrl, savedCreds.email, savedCreds.password);
+          if (!cancelled) {
+            setSession(autoSession);
+            saveSession(autoSession);
+          }
         }
       } catch (err) {
         if (!cancelled) {
           if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+            if (savedCreds) {
+              try {
+                const refreshed = await signInWithPassword(
+                  baseUrl,
+                  savedCreds.email,
+                  savedCreds.password,
+                );
+                if (!cancelled) {
+                  setSession(refreshed);
+                  saveSession(refreshed);
+                  return;
+                }
+              } catch {
+                // Silent auto-login failed; fall back to login screen
+              }
+            }
             saveSession(null);
             setSession(null);
           }
@@ -1009,6 +1079,7 @@ export const App: React.FC = () => {
       await signOut(baseUrl, session.token);
     }
     streamAbortRef.current?.abort();
+    clearSavedCredentials();
     saveSession(null);
     setSession(null);
     setProfiles((prev) => {
@@ -2880,6 +2951,15 @@ export const App: React.FC = () => {
             handleNewChat();
           }}
         />
+
+        {gatewayState.mode === 'cloud-fallback' && (
+          <div className="px-4 py-1.5 bg-[#F6EFE2] border-b border-[#E5D7BC] text-[#6B5434] text-xs flex items-center justify-center gap-2 shrink-0">
+            <Cloud className="w-3.5 h-3.5 shrink-0 text-[#9A7440]" />
+            <span>
+              本地电脑离线 · 已自动切至云端直连模式（已加载最近记忆快照，新对话将在电脑开机后自动同步）
+            </span>
+          </div>
+        )}
 
         {/* Workspace Content */}
         {activeView === 'library' ? (
