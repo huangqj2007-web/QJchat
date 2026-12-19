@@ -1,6 +1,6 @@
 [package]
 name = "qjchat"
-version = "0.1.0"
+version = "1.0.1"
 description = "QJchat — Warm off-white AI chat client for Open WebUI"
 authors = ["QJchat"]
 edition = "2021"

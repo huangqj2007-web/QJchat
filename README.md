@@ -6,11 +6,11 @@
 
 面向 **Open WebUI** 构建 · 覆盖 **Web / Windows 桌面端 / Android 手机端** · 支持**离线云端容灾与自动回流同步**
 
-[https://img.shields.io/badge/React-19-2D2A26?style=flat-square&logo=react&logoColor=FAF8F5]
-[https://img.shields.io/badge/TypeScript-5-2D2A26?style=flat-square&logo=typescript&logoColor=FAF8F5]
-[https://img.shields.io/badge/Tailwind_CSS-v4-2D2A26?style=flat-square&logo=tailwindcss&logoColor=FAF8F5]
-[https://img.shields.io/badge/Tauri-v2-2D2A26?style=flat-square&logo=tauri&logoColor=FAF8F5]
-[https://img.shields.io/badge/Cloudflare_Workers-Edge-2D2A26?style=flat-square&logo=cloudflare&logoColor=FAF8F5]
+![React 19](https://img.shields.io/badge/React-19-2D2A26?style=flat-square&logo=react&logoColor=FAF8F5)
+![TypeScript 5](https://img.shields.io/badge/TypeScript-5-2D2A26?style=flat-square&logo=typescript&logoColor=FAF8F5)
+![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-2D2A26?style=flat-square&logo=tailwindcss&logoColor=FAF8F5)
+![Tauri v2](https://img.shields.io/badge/Tauri-v2-2D2A26?style=flat-square&logo=tauri&logoColor=FAF8F5)
+![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-Edge-2D2A26?style=flat-square&logo=cloudflare&logoColor=FAF8F5)
 
 </div>
 
